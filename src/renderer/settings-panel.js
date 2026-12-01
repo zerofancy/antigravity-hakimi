@@ -772,9 +772,12 @@
 
   function renderHakimiUpgradeState(st = currentHakimiUpgradeState) {
     const isRemote = Boolean(typeof getRemoteSshMeta === 'function' && getRemoteSshMeta());
+    const hasUpgradeBridge = Boolean(
+      typeof window !== 'undefined' && typeof window.contextMeterAPI?.getHakimiUpgradeStatus === 'function'
+    );
     const prevTopbarHidden = btnTopbarUpgrade ? btnTopbarUpgrade.hidden : true;
 
-    if (isRemote) {
+    if (isRemote || !hasUpgradeBridge) {
       if (hakimiUpgradeCard) hakimiUpgradeCard.hidden = true;
       if (btnTopbarUpgrade) btnTopbarUpgrade.hidden = true;
       if (btnTopbarUpgrade && prevTopbarHidden !== btnTopbarUpgrade.hidden) {
