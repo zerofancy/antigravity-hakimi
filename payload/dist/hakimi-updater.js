@@ -894,6 +894,12 @@ function createHakimiUpdater(defaultOptions = {}) {
     initialized = true;
     const opts = getOpts(override);
 
+    // Linux 桌面端使用独立构建流水线（build-hakimi-linux.sh），这里保持完全静默：
+    // 不启动定时检查，也不触碰 macOS 菜单栏 / Squirrel 更新通道。
+    if ((opts.platform || process.platform) !== 'darwin') {
+      return;
+    }
+
     // Run non-blocking startup orphan GC immediately
     try {
       builder.cleanupOrphanUpdaterArtifacts({
@@ -938,6 +944,26 @@ function createHakimiUpdater(defaultOptions = {}) {
    */
   function createNativeUpdaterBridge() {
     const idleState = { type: 'idle' };
+
+    // 非 macOS（Linux 桌面端）不接管官方更新器：返回完整形状的空桥，
+    // 保证宿主 app 调用任何方法都不会抛错，也不会触发 Squirrel/AppImage 更新流程。
+    if (process.platform !== 'darwin') {
+      const unsupported = () => ({ ok: false, supported: false, error: 'Linux 桌面端请使用 build-hakimi-linux.sh 更新' });
+      return {
+        MenuUpdateStep,
+        updateActions: {},
+        setAutoUpdateChecking() {},
+        broadcastState() {},
+        getLastState() { return idleState; },
+        initAutoUpdater() {},
+        checkForUpdates: unsupported,
+        quitAndInstall() {},
+        getHostUpdateStatus() {
+          return { currentVersion: resolveElectron()?.app?.getVersion?.() || '0.0.0', latestVersion: '0.0.0', updateAvailable: false };
+        },
+        applyHostUpdate() { return false; },
+      };
+    }
 
     const checkForUpdates = (isManual = false) => {
       void checkAndStageUpgrade({ manual: Boolean(isManual) }).then((snap) => {

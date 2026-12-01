@@ -281,6 +281,12 @@ function registerIpcOnce() {
   if (registered || !ipcMain) return;
   registered = true;
 
+  // 宿主平台能力探测：渲染层据此隐藏仅 macOS 可用的入口（钥匙串多账号、图标替换、自动更新）
+  ipcMain.handle('context-meter:host-platform', () => ({
+    platform: process.platform,
+    arch: process.arch,
+  }));
+
   ipcMain.handle('context-meter:record-calls', async (event, calls) => {
     const url = isLocalMainFrameSender(event);
     if (!url) throw new Error('仅允许本机主聊天窗口');

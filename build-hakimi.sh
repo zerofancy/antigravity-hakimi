@@ -21,6 +21,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORIG_ARGS=("$@")
 
 APP="/Applications/哈基米.app"
 SRC=""
@@ -201,6 +202,16 @@ if [[ -n "$CLIENT_LANG" ]]; then
   esac
 fi
 
+if [[ -n "$ICON_PATH" && $FORCE_DEFAULT_ICON -eq 1 ]]; then
+  echo "--icon 与 --default-icon 不能同时指定" >&2
+  exit 2
+fi
+
+if [[ -n "$SIGN_IDENTITY_OPT" && $FORCE_ADHOC -eq 1 ]]; then
+  echo "--sign-identity 与 --adhoc 不能同时指定" >&2
+  exit 2
+fi
+
 run_cli_unlock() {
   if command -v node >/dev/null 2>&1; then
     local cli_args=(--apply)
@@ -228,16 +239,26 @@ if [[ $CLI_ONLY -eq 1 ]]; then
 fi
 
 if [[ "$HOST_OS" != "Darwin" ]]; then
-  if [[ $PATCH_CLI -eq 1 ]]; then
+  if [[ $CLI_ONLY -eq 1 ]]; then
+    echo "==> [CLI] 对本机 agy CLI 执行地区解锁 (${HOST_OS})"
+    run_cli_unlock
+    exit $?
+  fi
+  if [[ "$HOST_OS" == "Linux" && ${#ORIG_ARGS[@]} -eq 0 && -x "$SCRIPT_DIR/build-hakimi-linux.sh" ]]; then
+    echo "==> 检测到 Linux：转交 Linux 桌面端构建脚本 build-hakimi-linux.sh"
+    exec bash "$SCRIPT_DIR/build-hakimi-linux.sh"
+  fi
+  if [[ $PATCH_CLI -eq 1 && ${#ORIG_ARGS[@]} -eq 0 ]]; then
     echo "==> 检测到当前系统为 ${HOST_OS}（非 macOS）：跳过桌面端 哈基米.app 构建，直接修补本机 agy CLI"
     run_cli_unlock
     exit $?
   fi
   echo "当前系统为 ${HOST_OS}：桌面端 哈基米.app 构建仅支持 macOS。" >&2
   echo "如需在 Linux 开发机解锁 agy CLI，请直接运行:" >&2
-  echo "  bash ./build-hakimi.sh" >&2
+  echo "  bash ./build-hakimi.sh --cli-only" >&2
   echo "  或 npm run unlock:cli" >&2
   echo "  或（无 Node 环境）python3 unlock/agy-cli/agy-patch.py --in-place" >&2
+  echo "如需 Linux 桌面客户端，请运行: bash ./build-hakimi-linux.sh" >&2
   exit 1
 fi
 
@@ -256,16 +277,6 @@ assertNotOfficialAntigravityApp(process.argv[2], "写入目标应用");
 if [[ $STAGE_ONLY -eq 0 && ( -e "$APP" || -L "$APP" ) && $FORCE -eq 0 ]]; then
   echo "输出路径已存在: $APP （已指定 --no-overwrite；如需覆盖请去掉 --no-overwrite，或用 --app 指定新路径）" >&2
   exit 1
-fi
-
-if [[ -n "$ICON_PATH" && $FORCE_DEFAULT_ICON -eq 1 ]]; then
-  echo "--icon 与 --default-icon 不能同时指定" >&2
-  exit 2
-fi
-
-if [[ -n "$SIGN_IDENTITY_OPT" && $FORCE_ADHOC -eq 1 ]]; then
-  echo "--sign-identity 与 --adhoc 不能同时指定" >&2
-  exit 2
 fi
 
 if [[ -n "$ICON_PATH" ]]; then

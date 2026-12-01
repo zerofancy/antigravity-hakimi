@@ -10,6 +10,7 @@
     "pretest": "node scripts/build-renderer.js",
     "test": "node --test test/*.test.js",
     "build:hakimi": "bash ./build-hakimi.sh",
+    "build:hakimi-linux": "bash ./build-hakimi-linux.sh",
     "set-icon": "bash ./set-hakimi-icon.sh",
     "unlock:cli": "node scripts/cli-unlock.js --apply",
     "doctor": "node scripts/doctor.js"

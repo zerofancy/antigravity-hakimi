@@ -1,6 +1,6 @@
 # antigravity-hakimi (`哈基米.app`)
 
-> 面向 **macOS Apple Silicon (ARM64)**，直接从官方更新源拉取并验签最新版 Antigravity（无需预先安装原版，也可离线基于本地只读 `/Applications/Antigravity.app`）构建独立增强版桌面客户端 **`/Applications/哈基米.app`**。与官方客户端共享 Google 登录态、历史对话与设置，同时严格保持官方 `/Applications/Antigravity.app`（及 `.orig`）只读不改。
+> 面向 **macOS Apple Silicon (ARM64)** 与 **Linux x86-64**，直接从官方更新源拉取并验签最新版 Antigravity（无需预先安装原版，也可离线基于本地只读 `/Applications/Antigravity.app`）构建独立增强版桌面客户端 **`/Applications/哈基米.app`**（Linux 为 `~/.local/opt/antigravity-hakimi`）。与官方客户端共享 Google 登录态、历史对话与设置，同时严格保持官方安装目录只读不改。
 
 ---
 
@@ -42,6 +42,11 @@
 7. **Remote SSH 远端无缝适配（Linux `x86-64` & `arm64`）**
    - [`meter-ssh.js`](payload/dist/meter-ssh.js) 注入 `dist/remote/bootstrapScript.js` 与 `dist/remote/remoteManager.js`：通过 Remote SSH 连接 Linux 主机时，自动对远端 `~/.antigravity-hub-server/bin/<ver>-<arch>/language_server`（64 位 ELF `x86-64` / `arm64`，兼容 PIE `.rela.dyn`）执行自适应地区解锁并接管重启未修补服务（日志写远端 `hakimi-patch.log`，异常自动 fail-open，不污染引导 stdout）。
    - SSH 窗口内同样生效简体中文界面、顶部 Context Meter 监控条与只读本机 Vault 的远端账号冷切换（自动重启远端服务并原地重连），复用窗口独立 Electron `session` 走内置 SSH SOCKS5 通道直连远端语言服务，与本机窗口严格隔离。
+
+9. **Linux 桌面客户端（官方 x86-64 AppImage 底包）**
+   - [`hakimi-linux.js`](payload/dist/hakimi-linux.js) 复用同一套补丁内核：下载官方 `latest-x64-linux.yml` 指定的 `Antigravity.AppImage` 并校验 `SHA-512` → 解析 ELF runtime 内嵌 squashfs 偏移并解包 AppDir → 向 `resources/app.asar` 注入全部增强载荷（Context Meter / 简体中文 / Markdown 修复 / 原生更新器接管）→ 对 `resources/bin/language_server`（Go ELF64 x86-64）做 Go `.gopclntab` 自适应地区解锁 → 写回 `resources/hakimi-build-meta.json`。
+   - Linux 上仅暴露跨平台能力：钥匙串多账号冷切换、应用图标替换与双源自动更新属于 macOS 专属，已在预加载桥接层裁剪并自动隐藏对应设置入口；`dist/updater.js` 桥接在非 macOS 上保持完全静默。
+   - 安装到 `~/.local/opt/antigravity-hakimi`，生成 `~/.local/bin/hakimi` 启动器、`~/.local/share/applications/antigravity-hakimi.desktop` 与 512px 图标；安装后自检 ASAR 注入、地区解锁与启动器完整性。官方 `/opt/Antigravity*`、`/usr/share/antigravity*` 等路径受守卫保护。
 
 8. **应用内实时预览换图标与一键健康诊断**
    - **应用内直接更换/还原图标**（「配置」页「应用图标（哈基米）」卡片）：支持点击选图或从 Finder 直接拖入本地图片（`PNG` / `JPG` / `WebP` / `HEIC` / `ICNS` 等），实时渲染 **当前 → 新图标** 预览并支持在线切换「自动添加 macOS 圆角留白遮罩 / 原图直出」；点击应用后先在隔离沙盒（APFS CoW 克隆）完成图标替换、ASAR 摘要更新与 `codesign --verify --strict` 校验，全部通过后再经脱离式冷替换进程原子替换并重启；支持一键恢复官方默认图标（依次只读提取本地官方包 / 单槽底包缓存 / 自动留存的默认图标快照），后续覆盖构建与自动升级会自动沿用自定义图标。Remote SSH 窗口自动隐藏并拦截。
@@ -104,7 +109,28 @@ python3 linux/hakimi-linux.py install-timer   # 更新后自动重打（systemd 
 
 `linux/hakimi-linux.py` 的详细说明（目标发现规则、备份清单、定时器、运行中进程处理）见 [`linux/README.md`](linux/README.md)。
 
-### 3. 为已构建的 `哈基米.app` 快速换图标
+### 3. 在 Linux 桌面端构建并安装「哈基米」
+
+官方 Linux 桌面端仅提供 **x86-64** 的 AppImage / deb，构建流水线默认取 AppImage：
+
+```bash
+# 一键：拉取官方最新 x64 AppImage -> 校验 SHA-512 -> 注入增强载荷 -> 地区解锁 -> 安装到 ~/.local
+bash ./build-hakimi-linux.sh
+
+# 仅构建到 staging（不安装），或使用本地已下载的 AppImage
+bash ./build-hakimi-linux.sh --no-install
+bash ./build-hakimi-linux.sh --local ~/下载/Antigravity.AppImage
+
+# 额外输出一个重新打包的 AppImage（需要 squashfs-tools）
+bash ./build-hakimi-linux.sh --appimage-out ~/哈基米.AppImage
+
+# 直接调用主脚本时，Linux 会自动转交给 build-hakimi-linux.sh
+bash ./build-hakimi.sh
+```
+
+产物：`~/.local/opt/antigravity-hakimi`（完整 AppDir）、`~/.local/bin/hakimi` 启动器、应用菜单中的「哈基米」入口。卸载：删除该目录与 `~/.local/bin/hakimi`、`~/.local/share/applications/antigravity-hakimi.desktop` 即可（不会影响官方客户端数据目录）。
+
+### 4. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：
 
@@ -119,7 +145,7 @@ bash ./set-hakimi-icon.sh --icon ~/Pictures/logo.png --raw-icon
 bash ./set-hakimi-icon.sh --restore --restart
 ```
 
-### 4. 构建参数说明
+### 5. 构建参数说明
 
 直接运行 `./build-hakimi.sh` 即可一步完成：**拉取/复用官方最新签名版**（断网时自动回退本机官方源）→ **覆盖安装** → **联动解锁本机 `agy` CLI** → **自动重启或首次打开 `哈基米.app`**（Linux 上则自动仅解锁 `agy` CLI）。
 

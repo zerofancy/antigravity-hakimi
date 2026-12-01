@@ -261,19 +261,21 @@ function buildCleanChildEnv(options = {}) {
   return baseEnv;
 }
 
-function launchInExternalTerminal(command, cwd, options = {}) {
-  const platform = options.platform || process.platform;
-  if (platform !== 'darwin') {
-    return { ok: false, error: '当前平台暂不支持独立终端启动，请使用内嵌运行模式' };
-  }
+function findExecutableOnPath(cmd, options = {}) {
   const fsImpl = options.fs || fs;
-  const spawnImpl = options.spawn || spawn;
-  const tmpDir = options.tmpDir || os.tmpdir();
-  const token = crypto.randomBytes(6).toString('hex');
-  const scriptPath = path.join(tmpDir, `hakimi-run-${Date.now()}-${token}.command`);
+  const env = options.env || process.env;
+  for (const dir of String(env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, cmd);
+    try {
+      if (fsImpl.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
 
-  const scriptContent = [
-    '#!/bin/zsh',
+function buildTerminalScript(command, cwd) {
+  return [
     'clear',
     `cd ${shellQuotePosix(cwd)} || exit 1`,
     `printf '\\033[90m[哈基米] cwd: %s\\033[0m\\n' ${shellQuotePosix(cwd)}`,
@@ -284,8 +286,55 @@ function launchInExternalTerminal(command, cwd, options = {}) {
     'exit "$_hakimi_rc"',
     '',
   ].join('\n');
+}
 
-  fsImpl.writeFileSync(scriptPath, scriptContent, { encoding: 'utf8', mode: 0o700 });
+function launchInExternalTerminal(command, cwd, options = {}) {
+  const platform = options.platform || process.platform;
+  const fsImpl = options.fs || fs;
+  const spawnImpl = options.spawn || spawn;
+  const tmpDir = options.tmpDir || os.tmpdir();
+  const token = crypto.randomBytes(6).toString('hex');
+
+  if (platform === 'linux') {
+    const scriptPath = path.join(tmpDir, `hakimi-run-${Date.now()}-${token}.sh`);
+    const body = buildTerminalScript(command, cwd);
+    fsImpl.writeFileSync(scriptPath, `#!/bin/sh\n${body}`, { encoding: 'utf8', mode: 0o700 });
+    const cleanEnv = buildCleanChildEnv(options);
+    const candidates = [
+      ['x-terminal-emulator', ['-e', scriptPath]],
+      ['gnome-terminal', ['--', scriptPath]],
+      ['konsole', ['-e', scriptPath]],
+      ['xfce4-terminal', ['-x', scriptPath]],
+      ['kitty', [scriptPath]],
+      ['alacritty', ['-e', scriptPath]],
+      ['xterm', ['-e', scriptPath]],
+    ];
+    for (const [bin, args] of candidates) {
+      const resolved = options.which ? options.which(bin) : findExecutableOnPath(bin, { fs: fsImpl, env: cleanEnv });
+      if (!resolved) continue;
+      try {
+        const child = spawnImpl(resolved, args, {
+          cwd,
+          env: cleanEnv,
+          detached: true,
+          stdio: 'ignore',
+        });
+        if (child && typeof child.unref === 'function') child.unref();
+        return { ok: true, mode: 'terminal', scriptPath, terminal: bin };
+      } catch {}
+    }
+    return { ok: false, error: '未找到可用的终端模拟器（x-terminal-emulator / gnome-terminal / konsole / xterm）' };
+  }
+
+  if (platform !== 'darwin') {
+    return { ok: false, error: '当前平台暂不支持独立终端启动，请使用内嵌运行模式' };
+  }
+  const scriptPath = path.join(tmpDir, `hakimi-run-${Date.now()}-${token}.command`);
+
+  fsImpl.writeFileSync(scriptPath, `#!/bin/zsh\n${buildTerminalScript(command, cwd)}`, {
+    encoding: 'utf8',
+    mode: 0o700,
+  });
 
   const openBin = fsImpl.existsSync('/usr/bin/open') ? '/usr/bin/open' : 'open';
   const child = spawnImpl(openBin, ['-a', 'Terminal', scriptPath], {
