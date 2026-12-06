@@ -198,6 +198,21 @@ npm run unlock:cli
 
 解锁会在 `%LOCALAPPDATA%\AntigravityContextMeter\backups\cli-unlock\` 留下原始备份，且使该二进制的 Authenticode 签名失效（预期行为，解锁后仍可正常运行）。`agy` 自带后台自动更新，**升级后需要重新执行 `npm run unlock:cli`**。
 
+`agy` 更新会覆盖已解锁的二进制，可注册后台守护自动重打：
+
+```powershell
+# 注册计划任务：每 15 分钟 + 登录时（隐藏窗口运行）
+npm run unlock:cli:install
+
+# 查看状态：二进制版本/哈希、是否已解锁、计划任务、备份
+npm run unlock:cli:status
+
+# 移除计划任务与登录启动项
+npm run unlock:cli:uninstall
+```
+
+守护器以上次成功解锁后的 **SHA-256** 为基准：二进制被更新替换后哈希变化，周期任务会在 15 分钟内重新解锁，并在 `%LOCALAPPDATA%\hakimi\logs\agy-guard.log` 记录 `repatch ok (detected overwrite)`。`agy` 正在运行时本轮自动跳过、下个周期重试；原始备份只保留最近 2 份，避免每个版本堆积 268 MiB。周期任务走隐藏窗口的 VBScript 启动器，登录自启用的是「启动」文件夹快捷方式（两者都无需管理员权限）。
+
 ### 6. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：

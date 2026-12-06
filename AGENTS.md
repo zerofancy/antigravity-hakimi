@@ -63,6 +63,11 @@ build-hakimi-windows.cmd --no-install        # 仅构建 staging
 build-hakimi-windows.cmd --local <安装包.exe|已解包 app 目录>
 build-hakimi-windows.cmd --seven-zip "C:\Program Files\7-Zip\7z.exe"
 
+# agy CLI 地区解锁守护：按 SHA-256 记录检测被更新覆盖并自动重打
+npm run unlock:cli:status      # 查看状态（二进制/解锁/计划任务/备份）
+npm run unlock:cli:install     # 注册计划任务（每 15 分钟 + 登录时，隐藏窗口）
+npm run unlock:cli:uninstall
+
 # 构建并安装到 /Applications/哈基米.app（由用户在独立终端按需执行）
 # 默认一步到位：拉取/复用官方最新 + 覆盖安装 + 解锁本机 agy CLI + 自动打开/重启
 bash ./build-hakimi.sh
@@ -87,6 +92,7 @@ npm run unlock:cli
   - `build-renderer.js`：将 `src/renderer/` 各源文件拼装编译为 `payload/dist/meter-renderer.js`。
   - `pack-hakimi-asar.js` / `replace-asar-icon.js`：委托 `payload/dist/hakimi-asar-packer.js` 解包官方 `app.asar`、清理遗留注入、写入 4 处 `dist/utils.js` 钩子、`dist/preload.js`（含 Context Meter、Markdown `remark-gfm` `singleTilde: false` 修复与简体中文注入）、Remote SSH 钩子（`dist/remote/bootstrapScript.js`、`dist/remote/remoteManager.js`）及 `dist/updater.js` 模块边界接管包装，支持替换内置 `icon.png`，并输出 Header SHA-256。
   - `build-macos-icon.js`：本地图片转换为 macOS `.icns` 与 `512x512` Dock PNG（默认按透明边缘自适应裁剪 + 圆角遮罩）。
+  - `windows/build-windows.js` / `windows/agy-guard.js`：Windows 桌面端构建 CLI，与 `agy` CLI 解锁守护器（计划任务 + 启动文件夹，按 SHA-256 记录检测覆盖并自动重打，隐藏窗口 VBS 启动器，备份保留最近 2 份，锁文件防并发）。
   - `region-unlock.js` / `cli-unlock.js` / `doctor.js`：账号地区解锁 CLI、`agy` CLI 地区解锁 CLI、只读健康诊断工具（含 `hakimi_updater` 与语义化 `hakimiAhead` 版本同步核查）。
   - `lib/target-app-lifecycle.sh`：`build-hakimi.sh` 与 `set-hakimi-icon.sh` 共用的目标 `.app` 进程探测与零存活退出屏障。
 - `payload/dist/`：
@@ -173,6 +179,7 @@ npm run unlock:cli
    - `meter-pe.js` 必须只做 PE 容器解析与 VA→文件偏移换算，指令级判据复用 `analyzeX64RegionInRange` / `analyzeArm64RegionInRange`，禁止另写一套宽松匹配；无法安全匹配时必须 fail-closed（`PATTERN_NOT_FOUND` / `AMBIGUOUS_MATCH`）。
    - Windows 无 codesign / Squirrel 接管：`language_server.exe` 解锁后不重签名（Authenticode 失效属预期），`dist/updater.js` 桥接保持静默，钥匙串多账号、应用图标替换与双源自更新在 Windows 上由预加载裁剪隐藏。
    - **启动验证必须清除 `ELECTRON_RUN_AS_NODE`**：若宿主环境（含本仓库的沙盒试构建流程）设置了该变量，`Antigravity.exe` 会被当作 Node 启动并静默退出（表现为无用户数据目录、退出码 0）。脚本化启动时请用 `ProcessStartInfo.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')` 或等价方式清理。
+   - **`agy` CLI 自动重打约束**：`scripts/windows/agy-guard.js` 以上次成功解锁的 SHA-256 判断二进制是否被更新覆盖（纯函数 `evaluateAgyState()`），由计划任务（每 15 分钟，隐藏窗口 VBS 启动器）+ 登录启动项（启动文件夹快捷方式，免提权）负责重打；`agy` 正在运行导致写入失败时必须 defer 到下一轮而非强杀进程；原始备份只保留最近 2 份；子进程调用禁止捕获管道输出（沙箱 piped stdio 会 `EPERM`），统一 `stdio: 'ignore'` + 错误文件回读；状态与日志写入 `%LOCALAPPDATA%\hakimi\{state,logs}`。
 
 7. **Remote SSH 远端引导与窗口隔离约束**
    - `meter-ssh.js` 注入 `dist/remote/bootstrapScript.js` 的 POSIX `sh` 代码必须在 `set -u` 下安全运行，且**严禁向 stdout 打印任何内容**（否则会破坏 Antigravity 的 `parseBootstrapLine` 通信协议）；远端补丁日志统一写入 `$agy_datadir/hakimi-patch.log`，失败必须 fail-open 并写 `.hakimi_skip` 防止无限重启循环。

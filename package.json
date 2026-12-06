@@ -14,6 +14,11 @@
     "build:hakimi-windows": "node scripts/windows/build-windows.js",
     "set-icon": "bash ./set-hakimi-icon.sh",
     "unlock:cli": "node scripts/cli-unlock.js --apply",
+    "unlock:cli:status": "node scripts/windows/agy-guard.js status",
+    "unlock:cli:guard": "node scripts/windows/agy-guard.js apply",
+    "unlock:cli:install": "node scripts/windows/agy-guard.js install",
+    "unlock:cli:uninstall": "node scripts/windows/agy-guard.js uninstall",
+    "unlock:cli:watch": "node scripts/windows/agy-guard.js watch",
     "unlock:vscode": "node scripts/vscode-unlock.js --apply",
     "doctor": "node scripts/doctor.js"
   },

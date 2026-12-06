@@ -503,26 +503,51 @@ function createWindowsShortcut({ target, shortcutPath, workingDir, iconPath, arg
   if (process.platform !== 'win32') {
     return { ok: false, skipped: true, reason: 'not-win32' };
   }
-  const ps = [
+  // 通过临时 .ps1 文件执行，避免 PowerShell -Command 的引号/反斜杠转义陷阱。
+  // 单引号字符串中 '' 表示一个 '，中文路径用 UTF-8 BOM 保证 PS 5.1 正确解析。
+  const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+  fs.mkdirSync(path.dirname(shortcutPath), { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-lnk-'));
+  const scriptPath = path.join(tmpDir, 'create-shortcut.ps1');
+  const errorPath = path.join(tmpDir, 'error.txt');
+  const script = [
     "$ErrorActionPreference='Stop'",
-    '$ws = New-Object -ComObject WScript.Shell',
-    `$s = $ws.CreateShortcut(${JSON.stringify(shortcutPath)})`,
-    `$s.TargetPath = ${JSON.stringify(target)}`,
-    `$s.WorkingDirectory = ${JSON.stringify(workingDir)}`,
-    `$s.Arguments = ${JSON.stringify(args)}`,
-    iconPath ? `$s.IconLocation = ${JSON.stringify(iconPath)}` : '',
-    '$s.Save()',
+    `try {`,
+    `$ws = New-Object -ComObject WScript.Shell`,
+    `$s = $ws.CreateShortcut(${psQuote(shortcutPath)})`,
+    `$s.TargetPath = ${psQuote(target)}`,
+    `$s.WorkingDirectory = ${psQuote(workingDir)}`,
+    `$s.Arguments = ${psQuote(args)}`,
+    iconPath ? `$s.IconLocation = ${psQuote(iconPath)}` : '',
+    `$s.Save()`,
+    `} catch {`,
+    `  $_.Exception.Message | Out-File -FilePath ${psQuote(errorPath)} -Encoding utf8`,
+    `  exit 1`,
+    `}`,
+    '',
   ]
-    .filter(Boolean)
-    .join('; ');
-  const res = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  if (res.status !== 0) {
-    return { ok: false, error: (res.stderr || res.stdout || 'powershell failed').trim() };
+    .filter((line) => line !== '')
+    .join('\r\n');
+  fs.writeFileSync(scriptPath, `\uFEFF${script}\r\n`, 'utf8');
+  try {
+    // 不捕获子进程输出（沙箱环境下 piped stdio 会 EPERM），错误写入 error.txt
+    const res = spawnSync(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+      { stdio: 'ignore', windowsHide: true, timeout: 60000 }
+    );
+    if (res.error) return { ok: false, error: res.error.message };
+    if (res.status !== 0) {
+      let detail = '';
+      try {
+        detail = fs.readFileSync(errorPath, 'utf8').trim();
+      } catch {}
+      return { ok: false, error: detail || `powershell exited with ${res.status}` };
+    }
+    return { ok: true, shortcutPath };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  return { ok: true, shortcutPath };
 }
 
 /**
