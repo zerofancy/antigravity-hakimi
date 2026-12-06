@@ -44,9 +44,9 @@ function getPaths(overrides = {}) {
     logFile: path.resolve(overrides.logFile || path.join(root, 'logs', 'agy-guard.log')),
     lockFile: path.resolve(overrides.lockFile || path.join(root, 'state', 'agy-guard.lock')),
     launcherFile: path.resolve(overrides.launcherFile || path.join(root, 'state', 'agy-guard-launch.vbs')),
-    startupShortcut: path.resolve(
-      overrides.startupShortcut ||
-        path.join(roamingAppData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'HakimiAgyGuard.lnk')
+    startupEntry: path.resolve(
+      overrides.startupEntry ||
+        path.join(roamingAppData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'HakimiAgyGuard.vbs')
     ),
     backupDir: path.resolve(
       overrides.backupDir ||
@@ -367,8 +367,8 @@ function statusReport(options = {}) {
     current: null,
     taskInstalled: process.platform === 'win32' ? taskExists(TASK_NAME) : false,
     logonTaskInstalled: process.platform === 'win32' ? taskExists(TASK_NAME_LOGON) : false,
-    startupShortcutInstalled: fs.existsSync(paths.startupShortcut),
-    startupShortcut: paths.startupShortcut,
+    startupEntryInstalled: fs.existsSync(paths.startupEntry),
+    startupEntry: paths.startupEntry,
     launcher: fs.existsSync(paths.launcherFile) ? paths.launcherFile : null,
     logFile: paths.logFile,
     stateFile: paths.stateFile,
@@ -437,25 +437,24 @@ function installTask(options = {}) {
     results.created.push(TASK_NAME_LOGON);
   } else {
     results.failed.push({ task: TASK_NAME_LOGON, error: logon.stderr || logon.stdout });
-    // ONLOGON 任务需要管理员权限；普通用户退化为「启动文件夹」快捷方式（无需提权）
-    try {
-      const { createWindowsShortcut } = require(path.join(ROOT, 'payload', 'dist', 'hakimi-windows.js'));
-      fs.mkdirSync(path.dirname(paths.startupShortcut), { recursive: true });
-      const shortcut = createWindowsShortcut({
-        target: wscript,
-        args: `"${launcher || ''}"`,
-        workingDir: paths.stateDir,
-        shortcutPath: paths.startupShortcut,
-      });
-      if (shortcut.ok) {
-        results.startupShortcut = paths.startupShortcut;
-        results.created.push('startup-shortcut');
-      } else {
-        results.failed.push({ task: 'startup-shortcut', error: shortcut.error || 'shortcut failed' });
-      }
-    } catch (e) {
-      results.failed.push({ task: 'startup-shortcut', error: e.message });
-    }
+  }
+
+  // 登录自启不依赖 COM/PowerShell（避免杀软 PDM 把「脚本创建快捷方式」判为可疑行为）：
+  // 直接把隐藏启动器 VBScript 放进「启动」文件夹，wscript 原生支持、无控制台窗口。
+  try {
+    fs.mkdirSync(path.dirname(paths.startupEntry), { recursive: true });
+    fs.writeFileSync(
+      paths.startupEntry,
+      buildHiddenLauncherScript({ nodePath: process.execPath, guardScript }),
+      'utf8'
+    );
+    results.startupEntry = paths.startupEntry;
+    results.created.push('startup-entry');
+    // 迁移：清掉早期版本创建的 .lnk
+    const legacyShortcut = paths.startupEntry.replace(/\.vbs$/i, '.lnk');
+    if (fs.existsSync(legacyShortcut)) fs.rmSync(legacyShortcut, { force: true });
+  } catch (e) {
+    results.failed.push({ task: 'startup-entry', error: e.message });
   }
 
   results.ok = results.created.length > 0;
@@ -485,7 +484,8 @@ function uninstallTask(options = {}) {
     if (res.ok) results.removed.push(taskName);
     else results.failed.push({ task: taskName, error: res.stderr || res.stdout });
   }
-  for (const file of [paths.startupShortcut, paths.launcherFile]) {
+  const legacyShortcut = paths.startupEntry.replace(/\.vbs$/i, '.lnk');
+  for (const file of [paths.startupEntry, legacyShortcut, paths.launcherFile]) {
     if (fs.existsSync(file)) {
       try {
         fs.rmSync(file, { force: true });
@@ -558,7 +558,7 @@ function printHuman(result, command) {
     }
     const record = result.record;
     console.log(`  记录: ${record && record.sha256 ? `${record.sha256.slice(0, 16)}… patched=${record.patched !== false} @ ${record.updatedAt || '?'}` : '无'}`);
-    console.log(`  计划任务: 每周期=${result.taskInstalled ? '已安装' : '未安装'}  登录时=${result.logonTaskInstalled || result.startupShortcutInstalled ? '已安装' : '未安装'}`);
+    console.log(`  计划任务: 每周期=${result.taskInstalled ? '已安装' : '未安装'}  登录时=${result.logonTaskInstalled || result.startupEntryInstalled ? '已安装' : '未安装'}`);
     console.log(`  备份: ${result.backups.length} 份`);
     console.log(`  日志: ${result.logFile}`);
     console.log(result.upToDate ? '  ✅ 当前已是最新解锁状态' : '  ⚠️ 需要重新解锁（运行 apply）');

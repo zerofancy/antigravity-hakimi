@@ -179,7 +179,7 @@ npm run unlock:cli
    - `meter-pe.js` 必须只做 PE 容器解析与 VA→文件偏移换算，指令级判据复用 `analyzeX64RegionInRange` / `analyzeArm64RegionInRange`，禁止另写一套宽松匹配；无法安全匹配时必须 fail-closed（`PATTERN_NOT_FOUND` / `AMBIGUOUS_MATCH`）。
    - Windows 无 codesign / Squirrel 接管：`language_server.exe` 解锁后不重签名（Authenticode 失效属预期），`dist/updater.js` 桥接保持静默，钥匙串多账号、应用图标替换与双源自更新在 Windows 上由预加载裁剪隐藏。
    - **启动验证必须清除 `ELECTRON_RUN_AS_NODE`**：若宿主环境（含本仓库的沙盒试构建流程）设置了该变量，`Antigravity.exe` 会被当作 Node 启动并静默退出（表现为无用户数据目录、退出码 0）。脚本化启动时请用 `ProcessStartInfo.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')` 或等价方式清理。
-   - **`agy` CLI 自动重打约束**：`scripts/windows/agy-guard.js` 以上次成功解锁的 SHA-256 判断二进制是否被更新覆盖（纯函数 `evaluateAgyState()`），由计划任务（每 15 分钟，隐藏窗口 VBS 启动器）+ 登录启动项（启动文件夹快捷方式，免提权）负责重打；`agy` 正在运行导致写入失败时必须 defer 到下一轮而非强杀进程；原始备份只保留最近 2 份；子进程调用禁止捕获管道输出（沙箱 piped stdio 会 `EPERM`），统一 `stdio: 'ignore'` + 错误文件回读；状态与日志写入 `%LOCALAPPDATA%\hakimi\{state,logs}`。
+   - **`agy` CLI 自动重打约束**：`scripts/windows/agy-guard.js` 以上次成功解锁的 SHA-256 判断二进制是否被更新覆盖（纯函数 `evaluateAgyState()`），由计划任务（每 15 分钟，隐藏窗口 VBS 启动器）+ 登录启动项（启动文件夹内的纯文本 `.vbs`，免提权，**不使用 COM/PowerShell 创建 .lnk**，避免杀软 PDM 误判）负责重打；`agy` 正在运行导致写入失败时必须 defer 到下一轮而非强杀进程；原始备份只保留最近 2 份；子进程调用禁止捕获管道输出（沙箱 piped stdio 会 `EPERM`），统一 `stdio: 'ignore'` + 错误文件回读；状态与日志写入 `%LOCALAPPDATA%\hakimi\{state,logs}`。
 
 7. **Remote SSH 远端引导与窗口隔离约束**
    - `meter-ssh.js` 注入 `dist/remote/bootstrapScript.js` 的 POSIX `sh` 代码必须在 `set -u` 下安全运行，且**严禁向 stdout 打印任何内容**（否则会破坏 Antigravity 的 `parseBootstrapLine` 通信协议）；远端补丁日志统一写入 `$agy_datadir/hakimi-patch.log`，失败必须 fail-open 并写 `.hakimi_skip` 防止无限重启循环。

@@ -211,7 +211,7 @@ npm run unlock:cli:status
 npm run unlock:cli:uninstall
 ```
 
-守护器以上次成功解锁后的 **SHA-256** 为基准：二进制被更新替换后哈希变化，周期任务会在 15 分钟内重新解锁，并在 `%LOCALAPPDATA%\hakimi\logs\agy-guard.log` 记录 `repatch ok (detected overwrite)`。`agy` 正在运行时本轮自动跳过、下个周期重试；原始备份只保留最近 2 份，避免每个版本堆积 268 MiB。周期任务走隐藏窗口的 VBScript 启动器，登录自启用的是「启动」文件夹快捷方式（两者都无需管理员权限）。
+守护器以上次成功解锁后的 **SHA-256** 为基准：二进制被更新替换后哈希变化，周期任务会在 15 分钟内重新解锁，并在 `%LOCALAPPDATA%\hakimi\logs\agy-guard.log` 记录 `repatch ok (detected overwrite)`。`agy` 正在运行时本轮自动跳过、下个周期重试；原始备份只保留最近 2 份，避免每个版本堆积 268 MiB。周期任务与登录启动项都通过**隐藏窗口的 VBScript 启动器**运行（登录项是「启动」文件夹里的纯文本 `.vbs`），不使用 COM / PowerShell 创建快捷方式，避免杀软行为引擎误判。
 
 ### 6. 为已构建的 `哈基米.app` 快速换图标
 
