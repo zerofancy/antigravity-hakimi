@@ -23,6 +23,12 @@ const {
   findElfGoFunctions,
   analyzeElfRegionUnlock,
 } = require('./meter-ssh');
+const {
+  isPeBuffer,
+  parsePe,
+  findPeGoFunctions,
+  analyzePeRegionUnlock,
+} = require('./meter-pe');
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const FUNC_REGION = 'authclient.ValidateAndOnboardAccount';
@@ -41,6 +47,8 @@ function isSupportedCliExecutable(filePath) {
     if (hdr[0] === 0x7f && hdr[1] === 0x45 && hdr[2] === 0x4c && hdr[3] === 0x46 && hdr[4] === 2 && hdr[5] === 1) {
       return true;
     }
+    // Windows PE（MZ 头，具体 PE32/PE32+ 由解析阶段校验）
+    if (hdr.readUInt16LE(0) === 0x5a4d) return true;
     return false;
   } catch {
     return false;
@@ -99,15 +107,30 @@ function detectAgyCliBinary(options = {}) {
     pushCandidate(path.join(home, '.antigravity', 'antigravity', 'bin', 'agy'));
     pushCandidate(path.join(home, '.antigravity', 'bin', 'agy'));
     pushCandidate(path.join(home, 'bin', 'agy'));
+    if (process.platform === 'win32') {
+      // Windows 上官方把 agy 放在应用资源目录或用户级 bin 下，统一按 .exe 探测。
+      const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+      const roamingAppData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+      pushCandidate(path.join(localAppData, 'Programs', 'Antigravity', 'resources', 'bin', 'agy.exe'));
+      pushCandidate(path.join(localAppData, 'Programs', 'Antigravity', 'bin', 'agy.exe'));
+      pushCandidate(path.join(localAppData, 'Antigravity', 'bin', 'agy.exe'));
+      pushCandidate(path.join(roamingAppData, 'Antigravity', 'bin', 'agy.exe'));
+      pushCandidate(path.join(home, '.gemini', 'bin', 'agy.exe'));
+      pushCandidate(path.join(home, '.antigravity', 'bin', 'agy.exe'));
+      pushCandidate(path.join(home, 'bin', 'agy.exe'));
+    }
     if (!options.homeDir) {
       if (process.platform === 'darwin') {
         pushCandidate('/opt/homebrew/bin/agy');
       }
-      pushCandidate('/usr/local/bin/agy');
-      pushCandidate('/usr/bin/agy');
+      if (process.platform !== 'win32') {
+        pushCandidate('/usr/local/bin/agy');
+        pushCandidate('/usr/bin/agy');
+      }
+      const exeName = process.platform === 'win32' ? 'agy.exe' : 'agy';
       const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
       for (const dir of pathDirs) {
-        pushCandidate(path.join(dir, 'agy'));
+        pushCandidate(path.join(dir, exeName));
       }
     }
   }
@@ -197,6 +220,43 @@ function inspectCliBinaryLayout(buf) {
     };
   }
 
+  // Windows PE32/PE32+ (Go amd64 / arm64)
+  if (isPeBuffer(buf)) {
+    let pe;
+    try {
+      pe = parsePe(buf);
+    } catch (e) {
+      return { ok: false, format: 'PE', reason: e.message };
+    }
+    if (pe.arch !== 'x64' && pe.arch !== 'arm64') {
+      return {
+        ok: false,
+        format: pe.format,
+        arch: pe.arch,
+        reason: `仅支持 PE amd64 / arm64，当前为 ${pe.arch}`,
+      };
+    }
+    const goInfo = findPeGoFunctions(buf, pe, REGION_FUNC_CANDIDATES);
+    if (!goInfo.foundPcln) {
+      return {
+        ok: false,
+        format: pe.format,
+        arch: pe.arch,
+        reason: '未在 PE 二进制中检测到 Go .gopclntab 符号表（可能已被 strip 或非 Go 编译）',
+      };
+    }
+    return {
+      ok: true,
+      container: {
+        format: pe.format,
+        arch: pe.arch,
+        goTextSource: goInfo.goTextSource,
+      },
+      funcs: goInfo.funcs,
+      totalSymbols: goInfo.nfunc,
+    };
+  }
+
   // macOS Mach-O 64-bit LE (Apple Silicon arm64)
   if (buf.readUInt32LE(0) === MH_MAGIC_64) {
     let macho;
@@ -232,7 +292,7 @@ function inspectCliBinaryLayout(buf) {
 
   return {
     ok: false,
-    reason: '仅支持 macOS ARM64 Mach-O 或 Linux ELF64 (x86-64 / arm64) 可执行文件',
+    reason: '仅支持 macOS ARM64 Mach-O、Linux ELF64 (x86-64 / arm64) 或 Windows PE (amd64 / arm64) 可执行文件',
   };
 }
 
@@ -300,7 +360,9 @@ function analyzeAgyCli(binaryPathOrOpts = null, maybeOpts = {}) {
     try {
       regionUnlock = container.format === 'ELF64'
         ? analyzeElfRegionUnlock(buf)
-        : analyzeRegionUnlock(buf);
+        : container.format === 'PE64'
+          ? analyzePeRegionUnlock(buf)
+          : analyzeRegionUnlock(buf);
     } catch (e) {
       regionUnlock = { ok: false, status: 'error', reason: e.message };
     }
@@ -465,7 +527,7 @@ function applyAgyCliUnlock(options = {}) {
   const patchedHooks = [];
 
   if (pre.regionUnlock.status === 'unpatched') {
-    if (pre.format === 'ELF64') {
+    if (pre.format === 'ELF64' || pre.format === 'PE64') {
       const { branchOffset, currentBytes, patchedBytes } = pre.regionUnlock;
       if (
         !Number.isInteger(branchOffset) ||
@@ -479,7 +541,7 @@ function applyAgyCliUnlock(options = {}) {
         return { ok: false, code: 'REGION_SITE_CHANGED', error: 'CLI 地区分支与分析结果不一致，停止处理' };
       }
       patchedBytes.copy(buf, branchOffset);
-      const verified = analyzeElfRegionUnlock(buf);
+      const verified = pre.format === 'PE64' ? analyzePeRegionUnlock(buf) : analyzeElfRegionUnlock(buf);
       if (!verified.ok || verified.status !== 'patched' || verified.branchOffset !== branchOffset) {
         return { ok: false, code: 'REGION_VERIFY_FAILED', error: 'CLI 地区补丁内存校验失败，停止处理' };
       }

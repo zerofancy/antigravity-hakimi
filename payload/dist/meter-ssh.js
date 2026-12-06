@@ -1494,6 +1494,7 @@ module.exports = {
   fileOffToVA,
   findElfGoFunctions,
   analyzeElfRegionUnlock,
+  analyzeX64RegionInRange,
   patchElfBuffer,
   patchElfBinaryFile,
   getRemotePythonPatcherSource,

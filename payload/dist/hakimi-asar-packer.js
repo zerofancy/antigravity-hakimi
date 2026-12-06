@@ -67,6 +67,7 @@ const PAYLOAD_FILES = [
   'meter-enhance.js',
   'meter-file-actions.js',
   'meter-main.js',
+  'meter-pe.js',
   'meter-quota-cycle.js',
   'meter-region-unlock.js',
   'meter-renderer.js',
@@ -115,6 +116,15 @@ function collectAsarEntries(node, prefix = '', dirs = new Set(), files = new Map
   return { dirs, files };
 }
 
+/**
+ * ASAR 的 `executable` 标记来自 POSIX 文件模式；Windows 文件系统不表达可执行位，
+ * 解包后重新打包必然丢失该标记。Windows 目标运行时本身也不使用该标记，
+ * 因此仅在非 Windows 主机上强制比对。
+ */
+function shouldStrictlyCompareExecutable(platform = process.platform) {
+  return platform !== 'win32';
+}
+
 function verifyHeaderMetadataPreserved(
   srcAsar,
   destAsar,
@@ -151,7 +161,7 @@ function verifyHeaderMetadataPreserved(
         `Unpacked flag mismatch for ${rel}: expected ${Boolean(srcNode.unpacked)}, got ${Boolean(destNode.unpacked)}`
       );
     }
-    if (Boolean(destNode.executable) !== Boolean(srcNode.executable)) {
+    if (shouldStrictlyCompareExecutable() && Boolean(destNode.executable) !== Boolean(srcNode.executable)) {
       throw new Error(
         `Executable flag mismatch for ${rel}: expected ${Boolean(srcNode.executable)}, got ${Boolean(destNode.executable)}`
       );
@@ -431,4 +441,5 @@ module.exports = {
   PAYLOAD_FILES,
   packHakimiAsar,
   verifyHeaderMetadataPreserved,
+  shouldStrictlyCompareExecutable,
 };

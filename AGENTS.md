@@ -6,7 +6,7 @@
 
 ## 1. 项目概述
 
-- **运行环境**：macOS Apple Silicon (`arm64`)，Node.js `>=22.4.0`（`agy` CLI 地区解锁同时支持 Linux `x86-64` / `arm64`）；Linux 桌面客户端构建支持 **x86-64**（官方 AppImage 底包）。
+- **运行环境**：macOS Apple Silicon (`arm64`)，Node.js `>=22.4.0`（`agy` CLI 地区解锁同时支持 Linux `x86-64` / `arm64` 与 Windows `x86-64` PE）；Linux 桌面客户端构建支持 **x86-64**（官方 AppImage 底包）；Windows 桌面客户端构建支持 **x86-64**（官方 NSIS 安装包，需 7-Zip）。
 - **核心机制**：默认从官方更新源拉取/复用单槽位缓存最新 Antigravity（或通过 `--local` / `--from` 读取本地只读 `/Applications/Antigravity.app` / `.orig`），构建独立增强版桌面客户端 `/Applications/哈基米.app`。
 - **身份复用**：保留内部 `CFBundleIdentifier` (`com.google.antigravity`) 与主可执行文件名 `Antigravity`，以与官方客户端共享 Google 登录态、历史会话及用户数据目录，同时严格隔离应用二进制本身。
 
@@ -57,6 +57,12 @@ bash ./build-hakimi-linux.sh --local <AppImage|AppDir>
 bash ./build-hakimi-linux.sh --appimage-out ~/哈基米.AppImage
 # Linux 上直接执行 build-hakimi.sh（无参数）会自动转交给 build-hakimi-linux.sh
 
+# Windows 桌面客户端：拉取官方 x64 NSIS 安装包 -> 7-Zip 解包 -> 补丁 -> 安装到 %LOCALAPPDATA%
+build-hakimi-windows.cmd                     # 等价 npm run build:hakimi-windows
+build-hakimi-windows.cmd --no-install        # 仅构建 staging
+build-hakimi-windows.cmd --local <安装包.exe|已解包 app 目录>
+build-hakimi-windows.cmd --seven-zip "C:\Program Files\7-Zip\7z.exe"
+
 # 构建并安装到 /Applications/哈基米.app（由用户在独立终端按需执行）
 # 默认一步到位：拉取/复用官方最新 + 覆盖安装 + 解锁本机 agy CLI + 自动打开/重启
 bash ./build-hakimi.sh
@@ -73,6 +79,7 @@ npm run unlock:cli
 
 ## 4. 仓库结构与核心模块
 
+- `build-hakimi-windows.cmd`：Windows 桌面客户端入口，转交 `scripts/windows/build-windows.js`（下载官方 `latest-x64-win.yml` 指定的 NSIS 安装包 → 7-Zip 解出 `app-64.7z` → ASAR 注入 → `language_server.exe` PE 地区解锁 → 安装到 `%LOCALAPPDATA%\Programs\哈基米` 并生成 `hakimi.cmd` / 开始菜单快捷方式）。
 - `build-hakimi-linux.sh`：Linux 桌面客户端入口，转交 `scripts/linux/build-linux.js`（下载官方 `latest-x64-linux.yml` 底包 → 解包 AppDir → ASAR 注入 → ELF `language_server` 地区解锁 → 安装到 `~/.local/opt/antigravity-hakimi` 并生成启动器 / `.desktop` 入口）。
 - `build-hakimi.sh`：主构建脚本（默认拉取/复用官方最新签名版并共享单槽位 `clean-base` 缓存、断网回退本机源、可选图标处理、`language_server` 地区解锁、ASAR 重打包、`Contents/Resources/hakimi-build-meta.json` 写入、`ElectronAsarIntegrity` 同步、inode 刷新、持久化 `codesign` 签名、默认覆盖与自动重启/打开及 best-effort CLI 解锁；支持 `--stage-only` / `--local` / `--no-restart` / `--no-cli` / `--no-overwrite` / `--sign-identity` / `--adhoc` 并兼容旧参数）。
 - `set-hakimi-icon.sh`：针对已存在 `/Applications/哈基米.app` 原位替换 `Contents/Resources/icon.icns` 与 `app.asar/icon.png` 并刷新完整性与签名的轻量脚本。
@@ -92,6 +99,8 @@ npm run unlock:cli
   - `hakimi-upgrade-helper.js`：零外部依赖的脱离式冷替换工作进程（仅用 Node 内置模块），负责官方包守卫、零存活退出屏障、`SingletonLock` 清理、同盘 APFS 原子替换（`.prev` 失败自动回滚）、单槽位 `clean-base` 缓存晋升与干净环境 `open -n` 拉起（同时服务于双源自更新与应用内换图标，通过 `job.resultPath` 隔离结果回执）。
   - `binary-utils.js`：公共 Go `.gopclntab` 符号定位与 ARM64 `ValidateAndOnboardAccount` 分析工具。
   - `modular-installer.js` / `modules-config.js`：`app.asar` 注入代码生成（含 Markdown `remark-gfm` `singleTilde: false` 预加载钩子 `generateMarkdownPreloadCode`）与状态目录持久化工具（含 `cleanupStaleSingletonLock()`、`inspectDiskModules().markdownFixReady` 与语义化 `checkAppVersionSync()`）。
+  - `meter-pe.js`：Windows PE32/PE32+ 容器解析、`.text`/`.gopclntab` 定位、VA→文件偏移换算，并按 `analyzeX64RegionInRange` / `analyzeArm64RegionInRange` 复用同一套地区分支判据（供 CLI 与 `language_server.exe` 解锁共用）。
+  - `hakimi-windows.js`：Windows 桌面端构建模块（官方 `latest-x64-win.yml` 清单与 SHA-512 校验、7-Zip 解包 NSIS、官方安装目录守卫、ASAR 注入 + PE 解锁编排、便携安装 / `hakimi.cmd` / 开始菜单快捷方式 / 安装自检）。
   - `meter-region-unlock.js`：自适应 Mach-O `__TEXT` + Go `.gopclntab`（`0xFFFFFFF1` / `0xFFFFFFF0`）符号解析器，定位 `authclient.ValidateAndOnboardAccount` 并修补 `"free-tier"` 分支。
   - `meter-cli-unlock.js`（与 `unlock/agy-cli/agy-patch.py`）：macOS ARM64 Mach-O 与 Linux ELF64（`x86-64` PIE & `arm64`）`agy` CLI 自适应地区解锁。
   - `meter-enhance.js`：仅限 `哈基米.app` 副本的后台 `language_server` 进程检测与重启辅助模块。
@@ -104,6 +113,8 @@ npm run unlock:cli
 - `src/renderer/`：Context Meter 悬浮胶囊、顶栏布局与 `/compact` / `#btn-topbar-upgrade` 按钮、Shell 代码块一键 `▶ 运行` 按钮与内嵌输出抽屉（`code-block-runner.js`）、本地文件路径右键定位与「打开方式 ▸」菜单（`file-context-menu.js`）、原生模型下拉显示/隐藏管理（`model-visibility.js`）、侧边栏会话快捷按钮（归档 / 置顶）纯 CSS 显示控制（`conversation-actions.js`）、拼车本机周期占比卡片与默认关闭开关（`quota-cycle.js`）、左下角模型额度/Effort/快捷键卡片、多账号冷切换浮层与未登录兜底胶囊、速率对比、纯 Token 热力图与设置面板源码（`template.html`、`styles.css`、`i18n.js`、`colors.js`、`topbar-layout.js`、`dropdown.js`、`model-switcher.js`、`model-quota.js`、`account-switcher.js`、`code-block-runner.js`、`file-context-menu.js`、`model-visibility.js`、`conversation-actions.js`、`quota-cycle.js`、`speed-panel.js`、`settings-panel.js`、`heatmap.js`、`main.js`）。
 - `test/`：
   - `linux-desktop.test.js`：Linux 官方清单解析与 URL 白名单、SHA-512 / squashfs 偏移、官方安装路径守卫、AppDir 安装与启动器生成、预加载桥接在 Linux 上裁剪 macOS 专属 API、原生更新器桥接在非 macOS 上静默
+  - `windows-pe-unlock.test.js`：合成 PE32+ 夹具的 PE 头/节表解析、Go `.gopclntab` VA→文件偏移、free-tier 分支识别、幂等补丁、站点篡改拒绝、PE32/malformed 拒绝与 `analyzeAgyCli` / `applyAgyCliUnlock` 的 PE 路由。
+  - `windows-desktop.test.js`：Windows 官方清单与下载白名单、官方安装目录守卫、便携安装 / `hakimi.cmd` / 覆盖安装、安装自检（摘要漂移、未解锁、缺主程序）与 7-Zip 缺失提示。
   - `code-block-runner.test.js`：会话工作区 `cwd` 解析、重启宿主命令独立终端分流、相对路径脚本流式执行与进程组终止、`meter-main` 本地/SSH 窗口守卫，以及宿主 `div.code-block` 与 `<pre>` 渲染层挂载、幂等无 DOM 抖动和 `dispose` 清理测试。
   - `file-context-menu.test.js`：`file://`/相对路径/`#L:C` 解析与协议白名单、Finder 定位与删除回退父目录、macOS 编辑器/终端探测与行号跳转参数、默认打开可执行文件拦截、`osascript` 环境变量安全复制、`meter-main` 本地/SSH IPC 守卫及渲染层右键菜单与 `dispose` 清理测试。
   - `codesign.test.js`：持久化代码签名身份解析优先级、自动建证与取消清理、`--timestamp=none` 与外层无 `--options runtime`/`--deep` 红线、防静默降级保护、官方路径守卫与脚本参数校验测试。
@@ -154,6 +165,15 @@ npm run unlock:cli
    - Linux 上 `dist/updater.js` 桥接保持完全静默（不触发 Squirrel/AppImage 自动更新）；钥匙串多账号、图标替换与双源自更新属于 macOS 专属，预加载桥接在 `process.platform !== 'darwin'` 时须裁剪对应 API，避免向渲染层暴露不可用能力。
    - 安装使用同盘临时目录 + `rename` 原子替换，避免半成品；启动器必须显式覆盖 `APPDIR`，防止从其他 AppImage 环境启动时继承错误路径。
 
-6. **Remote SSH 远端引导与窗口隔离约束**
+6. **Windows 桌面端构建约束**
+   - 官方 Windows 端仅提供 x86-64 NSIS 安装包（`latest-x64-win.yml` → `Antigravity-x64.exe`）；底包必须来自官方更新源并校验 `SHA-512`，下载主机与清单主机均走 HTTPS 白名单。
+   - **严禁运行官方安装器**：解包只允许调用 7-Zip（`7z x`）逐层解出 `app-64.7z`，不得执行安装包、不得写注册表或开始菜单之外的系统位置。解包必须两段式（NSIS 本体先进 `_nsis` 隔离目录）并调用 `pruneNsisArtifacts()` 清理 `$PLUGINSDIR`、`$R*` 与 `Uninstall*.exe`，避免安装器残留混进便携目录。
+   - Windows 文件系统不表达可执行位：`hakimi-asar-packer.js` 的 `shouldStrictlyCompareExecutable()` 在 `win32` 上跳过 ASAR `executable` 标记比对（`unpacked` 与 symlink 仍严格比对），否则重打包必然误报。
+   - 任何写入（解包、ASAR 重打包、安装目录、启动器、快捷方式）都必须经过 `assertNotOfficialWindowsAntigravityApp()` 守卫，严禁触碰 `%LOCALAPPDATA%\Programs\Antigravity`、`Program Files\Antigravity*`。
+   - `meter-pe.js` 必须只做 PE 容器解析与 VA→文件偏移换算，指令级判据复用 `analyzeX64RegionInRange` / `analyzeArm64RegionInRange`，禁止另写一套宽松匹配；无法安全匹配时必须 fail-closed（`PATTERN_NOT_FOUND` / `AMBIGUOUS_MATCH`）。
+   - Windows 无 codesign / Squirrel 接管：`language_server.exe` 解锁后不重签名（Authenticode 失效属预期），`dist/updater.js` 桥接保持静默，钥匙串多账号、应用图标替换与双源自更新在 Windows 上由预加载裁剪隐藏。
+   - **启动验证必须清除 `ELECTRON_RUN_AS_NODE`**：若宿主环境（含本仓库的沙盒试构建流程）设置了该变量，`Antigravity.exe` 会被当作 Node 启动并静默退出（表现为无用户数据目录、退出码 0）。脚本化启动时请用 `ProcessStartInfo.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')` 或等价方式清理。
+
+7. **Remote SSH 远端引导与窗口隔离约束**
    - `meter-ssh.js` 注入 `dist/remote/bootstrapScript.js` 的 POSIX `sh` 代码必须在 `set -u` 下安全运行，且**严禁向 stdout 打印任何内容**（否则会破坏 Antigravity 的 `parseBootstrapLine` 通信协议）；远端补丁日志统一写入 `$agy_datadir/hakimi-patch.log`，失败必须 fail-open 并写 `.hakimi_skip` 防止无限重启循环。
    - `meter-main.js` 与 `local-api.js` 必须通过 `windowBackends.remoteBackendOf` 严格区分本机窗口与 SSH 窗口：**禁止**让 SSH 窗口的 `127.0.0.1:<remotePort>` 写入 `local-api.setLastKnownOrigin()` 或被 `findOriginFromElectronWebContents()` 误选；`shouldInterceptWindowClose()` 必须对 SSH 窗口直接返回 `false`，避免关闭 SSH 窗口时被隐藏而无法触发 `disposeHost`。

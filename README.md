@@ -1,6 +1,6 @@
 # antigravity-hakimi (`哈基米.app`)
 
-> 面向 **macOS Apple Silicon (ARM64)** 与 **Linux x86-64**，直接从官方更新源拉取并验签最新版 Antigravity（无需预先安装原版，也可离线基于本地只读 `/Applications/Antigravity.app`）构建独立增强版桌面客户端 **`/Applications/哈基米.app`**（Linux 为 `~/.local/opt/antigravity-hakimi`）。与官方客户端共享 Google 登录态、历史对话与设置，同时严格保持官方安装目录只读不改。
+> 面向 **macOS Apple Silicon (ARM64)**、**Linux x86-64** 与 **Windows x86-64**，直接从官方更新源拉取并验签最新版 Antigravity（无需预先安装原版，也可离线基于本地只读 `/Applications/Antigravity.app`）构建独立增强版桌面客户端 **`/Applications/哈基米.app`**（Linux 为 `~/.local/opt/antigravity-hakimi`，Windows 为 `%LOCALAPPDATA%\Programs\哈基米`）。与官方客户端共享 Google 登录态、历史对话与设置，同时严格保持官方安装目录只读不改。
 
 ---
 
@@ -50,7 +50,12 @@
    - Linux 上仅暴露跨平台能力：钥匙串多账号冷切换、应用图标替换与双源自动更新属于 macOS 专属，已在预加载桥接层裁剪并自动隐藏对应设置入口；`dist/updater.js` 桥接在非 macOS 上保持完全静默。
    - 安装到 `~/.local/opt/antigravity-hakimi`，生成 `~/.local/bin/hakimi` 启动器、`~/.local/share/applications/antigravity-hakimi.desktop` 与 512px 图标；安装后自检 ASAR 注入、地区解锁与启动器完整性。官方 `/opt/Antigravity*`、`/usr/share/antigravity*` 等路径受守卫保护。
 
-9. **应用内实时预览换图标与一键健康诊断**
+9. **Windows 桌面客户端（官方 NSIS 安装包）**
+   - [`hakimi-windows.js`](payload/dist/hakimi-windows.js) 读取官方 `latest-x64-win.yml` 并校验 `SHA-512` → 用 7-Zip 解包 NSIS 安装包（**不运行官方安装器、不写注册表**）→ 注入全部增强载荷 → 对 `resources/**\language_server.exe`（Go PE）执行自适应地区解锁 → 写回 `resources/hakimi-build-meta.json`。
+   - [`meter-pe.js`](payload/dist/meter-pe.js) 负责 PE32/PE32+ 解析、Go `.gopclntab` 定位与 VA→文件偏移换算；指令级模式分析复用 Linux x86-64 同一套 amd64 逻辑，因此两端解锁判据一致。
+   - 安装到 `%LOCALAPPDATA%\Programs\哈基米`，生成 `hakimi.cmd` 启动器与开始菜单快捷方式；官方 `%LOCALAPPDATA%\Programs\Antigravity`、`Program Files\Antigravity*` 受守卫保护。
+
+10. **应用内实时预览换图标与一键健康诊断**
    - **应用内直接更换/还原图标**（「配置」页「应用图标（哈基米）」卡片）：支持点击选图或从 Finder 直接拖入本地图片（`PNG` / `JPG` / `WebP` / `HEIC` / `ICNS` 等），实时渲染 **当前 → 新图标** 预览并支持在线切换「自动添加 macOS 圆角留白遮罩 / 原图直出」；点击应用后先在隔离沙盒（APFS CoW 克隆）完成图标替换、ASAR 摘要更新与 `codesign --verify --strict` 校验，全部通过后再经脱离式冷替换进程原子替换并重启；支持一键恢复官方默认图标（依次只读提取本地官方包 / 单槽底包缓存 / 自动留存的默认图标快照），后续覆盖构建与自动升级会自动沿用自定义图标。Remote SSH 窗口自动隐藏并拦截。
    - 命令行仍支持 `build-hakimi.sh --icon` / `--raw-icon` / `--default-icon` 与 `set-hakimi-icon.sh` 原位秒级换图。
    - `npm run doctor`（[`scripts/doctor.js`](scripts/doctor.js)）一键只读核查官方纯净隔离、语义化版本同步、`ElectronAsarIntegrity` 摘要、`codesign --verify --strict`、原生更新器接管状态、地区解锁状态、运行进程与 `agy` CLI 状态。
@@ -152,7 +157,33 @@ bash ./build-hakimi.sh
 
 产物：`~/.local/opt/antigravity-hakimi`（完整 AppDir）、`~/.local/bin/hakimi` 启动器、应用菜单中的「哈基米」入口。卸载：删除该目录与 `~/.local/bin/hakimi`、`~/.local/share/applications/antigravity-hakimi.desktop` 即可（不会影响官方客户端数据目录）。
 
-### 5. 为已构建的 `哈基米.app` 快速换图标
+### 5. 在 Windows 上构建并安装「哈基米」
+
+Windows 官方仅提供 **x86-64** 的 NSIS 安装包（`Antigravity-x64.exe`）。构建流水线不运行官方安装器、不写注册表，直接用 7-Zip 解包后注入增强载荷，再安装到 `%LOCALAPPDATA%\Programs\哈基米`：
+
+```bat
+:: 一键：拉取官方最新 x64 安装包 -> 校验 SHA-512 -> 7-Zip 解包 -> 注入载荷 -> language_server.exe 地区解锁 -> 安装
+build-hakimi-windows.cmd
+
+:: 仅构建到 staging（不安装），或使用本地安装包 / 已解包的 app 目录
+build-hakimi-windows.cmd --no-install
+build-hakimi-windows.cmd --local "%USERPROFILE%\Downloads\Antigravity-x64.exe"
+build-hakimi-windows.cmd --local "D:\build\app"
+
+:: 自定义 7-Zip 路径或安装目录
+build-hakimi-windows.cmd --seven-zip "C:\Program Files\7-Zip\7z.exe" --install-dir "D:\Apps\哈基米"
+
+:: 自定义图标（.png / .jpg / .ico，自动转换为多尺寸 ICO 并用于开始菜单快捷方式）
+build-hakimi-windows.cmd --icon "%USERPROFILE%\Pictures\logo.png"
+```
+
+前置依赖：**7-Zip**（自动探测 `PATH`、`C:\Program Files\7-Zip`、`C:\Program Files (x86)\7-Zip` 与仓库 `tools\`，也可用 `--seven-zip "C:\Program Files\7-Zip\7z.exe"` 显式指定）。
+
+产物：`%LOCALAPPDATA%\Programs\哈基米`（完整应用目录）、`hakimi.cmd` 启动器与开始菜单「哈基米」快捷方式。卸载：删除该目录与 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\哈基米.lnk` 即可，**不会**影响官方客户端与其用户数据目录。
+
+Windows 上仅暴露跨平台能力：钥匙串多账号冷切换、应用图标替换与双源自更新属于 macOS 专属，预加载桥接已按 `process.platform !== 'darwin'` 裁剪；`dist/updater.js` 桥接在 Windows 上保持静默，升级请重新运行本构建脚本。
+
+### 6. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：
 
@@ -167,7 +198,7 @@ bash ./set-hakimi-icon.sh --icon ~/Pictures/logo.png --raw-icon
 bash ./set-hakimi-icon.sh --restore --restart
 ```
 
-### 6. 构建参数说明
+### 7. 构建参数说明
 
 直接运行 `./build-hakimi.sh` 即可一步完成：**拉取/复用官方最新签名版**（断网时自动回退本机官方源）→ **覆盖安装** → **联动解锁本机 `agy` CLI** → **自动重启或首次打开 `哈基米.app`**（Linux 上则自动仅解锁 `agy` CLI）。
 
