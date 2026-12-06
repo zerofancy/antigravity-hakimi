@@ -92,7 +92,7 @@ npm run unlock:cli
   - `build-renderer.js`：将 `src/renderer/` 各源文件拼装编译为 `payload/dist/meter-renderer.js`。
   - `pack-hakimi-asar.js` / `replace-asar-icon.js`：委托 `payload/dist/hakimi-asar-packer.js` 解包官方 `app.asar`、清理遗留注入、写入 4 处 `dist/utils.js` 钩子、`dist/preload.js`（含 Context Meter、Markdown `remark-gfm` `singleTilde: false` 修复与简体中文注入）、Remote SSH 钩子（`dist/remote/bootstrapScript.js`、`dist/remote/remoteManager.js`）及 `dist/updater.js` 模块边界接管包装，支持替换内置 `icon.png`，并输出 Header SHA-256。
   - `build-macos-icon.js`：本地图片转换为 macOS `.icns` 与 `512x512` Dock PNG（默认按透明边缘自适应裁剪 + 圆角遮罩）。
-  - `windows/build-windows.js` / `windows/agy-guard.js`：Windows 桌面端构建 CLI，与 `agy` CLI 解锁守护器（计划任务 + 启动文件夹，按 SHA-256 记录检测覆盖并自动重打，隐藏窗口 VBS 启动器，备份保留最近 2 份，锁文件防并发）。
+  - `windows/build-windows.js` / `windows/agy-guard.js` / `windows/make-shortcut.js`：Windows 桌面端构建 CLI、`agy` CLI 解锁守护器（计划任务 + 启动文件夹 VBS，按 SHA-256 记录检测覆盖并自动重打，备份保留最近 2 份，锁文件防并发），以及开始菜单/桌面快捷方式补建（`--no-shortcut` 构建后可用）。
   - `region-unlock.js` / `cli-unlock.js` / `doctor.js`：账号地区解锁 CLI、`agy` CLI 地区解锁 CLI、只读健康诊断工具（含 `hakimi_updater` 与语义化 `hakimiAhead` 版本同步核查）。
   - `lib/target-app-lifecycle.sh`：`build-hakimi.sh` 与 `set-hakimi-icon.sh` 共用的目标 `.app` 进程探测与零存活退出屏障。
 - `payload/dist/`：
@@ -121,6 +121,8 @@ npm run unlock:cli
   - `linux-desktop.test.js`：Linux 官方清单解析与 URL 白名单、SHA-512 / squashfs 偏移、官方安装路径守卫、AppDir 安装与启动器生成、预加载桥接在 Linux 上裁剪 macOS 专属 API、原生更新器桥接在非 macOS 上静默
   - `windows-pe-unlock.test.js`：合成 PE32+ 夹具的 PE 头/节表解析、Go `.gopclntab` VA→文件偏移、free-tier 分支识别、幂等补丁、站点篡改拒绝、PE32/malformed 拒绝与 `analyzeAgyCli` / `applyAgyCliUnlock` 的 PE 路由。
   - `windows-desktop.test.js`：Windows 官方清单与下载白名单、官方安装目录守卫、便携安装 / `hakimi.cmd` / 覆盖安装、安装自检（摘要漂移、未解锁、缺主程序）与 7-Zip 缺失提示。
+  - `windows-agy-guard.test.js`：`agy` 解锁守护器的覆盖检测决策、计划任务命令构造、备份保留策略、参数解析与路径解析。
+  - `windows-shortcut.test.js`：开始菜单/桌面快捷方式脚本的参数解析与目录解析。
   - `code-block-runner.test.js`：会话工作区 `cwd` 解析、重启宿主命令独立终端分流、相对路径脚本流式执行与进程组终止、`meter-main` 本地/SSH 窗口守卫，以及宿主 `div.code-block` 与 `<pre>` 渲染层挂载、幂等无 DOM 抖动和 `dispose` 清理测试。
   - `file-context-menu.test.js`：`file://`/相对路径/`#L:C` 解析与协议白名单、Finder 定位与删除回退父目录、macOS 编辑器/终端探测与行号跳转参数、默认打开可执行文件拦截、`osascript` 环境变量安全复制、`meter-main` 本地/SSH IPC 守卫及渲染层右键菜单与 `dispose` 清理测试。
   - `codesign.test.js`：持久化代码签名身份解析优先级、自动建证与取消清理、`--timestamp=none` 与外层无 `--options runtime`/`--deep` 红线、防静默降级保护、官方路径守卫与脚本参数校验测试。

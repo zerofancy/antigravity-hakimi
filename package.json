@@ -12,6 +12,7 @@
     "build:hakimi": "bash ./build-hakimi.sh",
     "build:hakimi-linux": "bash ./build-hakimi-linux.sh",
     "build:hakimi-windows": "node scripts/windows/build-windows.js",
+    "app:shortcut": "node scripts/windows/make-shortcut.js",
     "set-icon": "bash ./set-hakimi-icon.sh",
     "unlock:cli": "node scripts/cli-unlock.js --apply",
     "unlock:cli:status": "node scripts/windows/agy-guard.js status",

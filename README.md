@@ -179,6 +179,14 @@ build-hakimi-windows.cmd --icon "%USERPROFILE%\Pictures\logo.png"
 
 前置依赖：**7-Zip**（自动探测 `PATH`、`C:\Program Files\7-Zip`、`C:\Program Files (x86)\7-Zip` 与仓库 `tools\`，也可用 `--seven-zip "C:\Program Files\7-Zip\7z.exe"` 显式指定）。
 
+> 用 `--no-shortcut` 构建时不会创建开始菜单项（Windows 搜索就搜不到）。之后可随时补建或删除：
+>
+> ```bat
+> npm run app:shortcut                 :: 创建开始菜单「哈基米」
+> npm run app:shortcut -- --desktop    :: 同时创建桌面快捷方式
+> npm run app:shortcut -- --remove     :: 删除
+> ```
+
 产物：`%LOCALAPPDATA%\Programs\哈基米`（完整应用目录）、`hakimi.cmd` 启动器与开始菜单「哈基米」快捷方式。卸载：删除该目录与 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\哈基米.lnk` 即可，**不会**影响官方客户端与其用户数据目录。
 
 Windows 上仅暴露跨平台能力：钥匙串多账号冷切换、应用图标替换与双源自更新属于 macOS 专属，预加载桥接已按 `process.platform !== 'darwin'` 裁剪；`dist/updater.js` 桥接在 Windows 上保持静默，升级请重新运行本构建脚本。
