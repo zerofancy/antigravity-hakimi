@@ -183,6 +183,21 @@ build-hakimi-windows.cmd --icon "%USERPROFILE%\Pictures\logo.png"
 
 Windows 上仅暴露跨平台能力：钥匙串多账号冷切换、应用图标替换与双源自更新属于 macOS 专属，预加载桥接已按 `process.platform !== 'darwin'` 裁剪；`dist/updater.js` 桥接在 Windows 上保持静默，升级请重新运行本构建脚本。
 
+#### 安装并解锁 `agy` CLI（Windows）
+
+官方 CLI 独立于桌面端分发，默认安装到 `%LOCALAPPDATA%\agy\bin\agy.exe` 并写入用户 PATH：
+
+```powershell
+# 官方安装脚本（PowerShell）
+irm https://antigravity.google/cli/install.ps1 | iex
+
+# 只读检查 / 一键地区解锁（PE64 x64，就地修补 authclient.checkFreeTierEligibility）
+node scripts/cli-unlock.js --analyze
+npm run unlock:cli
+```
+
+解锁会在 `%LOCALAPPDATA%\AntigravityContextMeter\backups\cli-unlock\` 留下原始备份，且使该二进制的 Authenticode 签名失效（预期行为，解锁后仍可正常运行）。`agy` 自带后台自动更新，**升级后需要重新执行 `npm run unlock:cli`**。
+
 ### 6. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：

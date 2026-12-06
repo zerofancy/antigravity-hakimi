@@ -298,6 +298,24 @@ test('analyzeAgyCli / applyAgyCliUnlock route Windows PE binaries through the PE
   }
 });
 
+test('Windows CLI discovery includes the official %LOCALAPPDATA%\\agy\\bin install path', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-win-cli-'));
+  const prevLocal = process.env.LOCALAPPDATA;
+  try {
+    process.env.LOCALAPPDATA = tmp;
+    const detected = cliUnlock.detectAgyCliBinary({ homeDir: path.join(tmp, 'home') });
+    const expected = path.join(tmp, 'agy', 'bin', 'agy.exe');
+    assert.ok(
+      detected.candidatePaths.some((p) => p.toLowerCase() === expected.toLowerCase()),
+      `candidate list should contain ${expected}`
+    );
+  } finally {
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = prevLocal;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('PE32 x86 and malformed images are reported unsupported instead of patched', () => {
   // PE32 (0x10b) + i386（0x14c）：架构不支持
   const buf = buildSyntheticWindowsCliX64().buf;

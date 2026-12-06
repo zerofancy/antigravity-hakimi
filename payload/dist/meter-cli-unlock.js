@@ -111,6 +111,8 @@ function detectAgyCliBinary(options = {}) {
       // Windows 上官方把 agy 放在应用资源目录或用户级 bin 下，统一按 .exe 探测。
       const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
       const roamingAppData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+      // 官方 Windows 安装脚本（antigravity.google/cli/install.ps1）默认落盘位置
+      pushCandidate(path.join(localAppData, 'agy', 'bin', 'agy.exe'));
       pushCandidate(path.join(localAppData, 'Programs', 'Antigravity', 'resources', 'bin', 'agy.exe'));
       pushCandidate(path.join(localAppData, 'Programs', 'Antigravity', 'bin', 'agy.exe'));
       pushCandidate(path.join(localAppData, 'Antigravity', 'bin', 'agy.exe'));

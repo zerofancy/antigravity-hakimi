@@ -102,7 +102,7 @@ npm run unlock:cli
   - `meter-pe.js`：Windows PE32/PE32+ 容器解析、`.text`/`.gopclntab` 定位、VA→文件偏移换算，并按 `analyzeX64RegionInRange` / `analyzeArm64RegionInRange` 复用同一套地区分支判据（供 CLI 与 `language_server.exe` 解锁共用）。
   - `hakimi-windows.js`：Windows 桌面端构建模块（官方 `latest-x64-win.yml` 清单与 SHA-512 校验、7-Zip 解包 NSIS、官方安装目录守卫、ASAR 注入 + PE 解锁编排、便携安装 / `hakimi.cmd` / 开始菜单快捷方式 / 安装自检）。
   - `meter-region-unlock.js`：自适应 Mach-O `__TEXT` + Go `.gopclntab`（`0xFFFFFFF1` / `0xFFFFFFF0`）符号解析器，定位 `authclient.ValidateAndOnboardAccount` 并修补 `"free-tier"` 分支。
-  - `meter-cli-unlock.js`（与 `unlock/agy-cli/agy-patch.py`）：macOS ARM64 Mach-O 与 Linux ELF64（`x86-64` PIE & `arm64`）`agy` CLI 自适应地区解锁。
+  - `meter-cli-unlock.js`（与 `unlock/agy-cli/agy-patch.py`）：macOS ARM64 Mach-O、Linux ELF64（`x86-64` PIE & `arm64`）与 Windows PE（amd64/arm64）`agy` CLI 自适应地区解锁；Windows 官方安装位置为 `%LOCALAPPDATA%\agy\bin\agy.exe`（`agy install` 会写入用户 PATH）。
   - `meter-enhance.js`：仅限 `哈基米.app` 副本的后台 `language_server` 进程检测与重启辅助模块。
   - `meter-ssh.js`：Remote SSH 远端 Linux ELF64（`x86-64` & `arm64`，含 PIE `.rela.dyn` `firstmoduledata` 解析）自适应地区解锁、`bootstrapScript.js` POSIX `sh` 装饰器、远端会话内存注册表及 Electron `session.fetch` 代理通道。
   - `meter-account-cold-helper.js`：零外部依赖的脱离式冷切账号工作进程与公共钥匙串原语（仅用 Node 内置模块），负责零存活退出屏障、`SingletonLock` 清理、钥匙串原子换盘、账号局部残留清理、已保存账号引导状态还原、钥匙串身份/档位解析（区分 `Google AI Ultra 5x` / `20x`，以凭据内嵌身份为准防跨号覆盖）与干净环境 `open -n` 拉起。
