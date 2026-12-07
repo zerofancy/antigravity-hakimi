@@ -23,6 +23,11 @@ import sys
 PCLNTAB_MAGICS = (0xFFFFFFF1, 0xFFFFFFF0)
 FREE_TIE = bytes.fromhex("667265652d746965")
 FUNC_REGION = "authclient.ValidateAndOnboardAccount"
+# agy CLI >= 1.5.24 moved the ineligibleTiers "free-tier" scan out of
+# ValidateAndOnboardAccount into its own helper; keep both so old and new
+# builds resolve to whichever one actually owns the branch.
+FUNC_FALLBACK = "authclient.checkFreeTierEligibility"
+FUNC_CANDIDATES = (FUNC_REGION, FUNC_FALLBACK)
 
 
 class PatchError(Exception):
@@ -243,6 +248,8 @@ def build_functions(data, container):
 
             found = {}
             for k in range(nfunc):
+                if len(found) == len(FUNC_CANDIDATES):
+                    break
                 eo, fo = struct.unpack_from("<II", data, ft + k * 8)
                 frec = ft + fo
                 if frec + 8 > len(data):
@@ -251,18 +258,25 @@ def build_functions(data, container):
                 if no < 0 or fnm + no >= len(data):
                     continue
                 nm = read_cstr(data, fnm + no, 512)
-                if nm == FUNC_REGION or nm.endswith("/" + FUNC_REGION) or nm.endswith("." + FUNC_REGION):
-                    neo = struct.unpack_from("<I", data, ft + (k + 1) * 8)[0]
-                    found[FUNC_REGION] = {
-                        "name": nm,
-                        "entryoff": eo,
-                        "next_entryoff": neo,
-                        "size": max(0, neo - eo),
-                        "fn_start": go_toff + eo,
-                        "fn_end": go_toff + neo,
-                        "fn_va": go_tva + eo,
-                    }
-                    break
+                key = None
+                for cand in FUNC_CANDIDATES:
+                    if cand in found:
+                        continue
+                    if nm == cand or nm.endswith("/" + cand) or nm.endswith("." + cand):
+                        key = cand
+                        break
+                if key is None:
+                    continue
+                neo = struct.unpack_from("<I", data, ft + (k + 1) * 8)[0]
+                found[key] = {
+                    "name": nm,
+                    "entryoff": eo,
+                    "next_entryoff": neo,
+                    "size": max(0, neo - eo),
+                    "fn_start": go_toff + eo,
+                    "fn_end": go_toff + neo,
+                    "fn_va": go_tva + eo,
+                }
 
             return found, go_tva, go_toff, source, nfunc
 
@@ -405,22 +419,29 @@ def analyze_region_a64(b, fn_s, fn_e):
 
 
 def patch_region(data, funcs, arch):
-    if FUNC_REGION not in funcs:
+    if not any(c in funcs for c in FUNC_CANDIDATES):
         raise PatchError(f"{FUNC_REGION}: symbol not found")
-    fn = funcs[FUNC_REGION]
-    fn_s = fn["fn_start"]
-    fn_e = min(len(data), fn["fn_end"])
-    hit = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
-    if hit is None:
-        raise PatchError(f"{FUNC_REGION}: present but free-tier branch pattern could not be matched safely")
-    bo, st, pbytes = hit
-    if st == "patched":
-        return False, f"{FUNC_REGION}: already patched (@ file {bo:#x})"
-    data[bo:bo + len(pbytes)] = pbytes
-    verify = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
-    if verify is None or verify[0] != bo or verify[1] != "patched":
-        raise PatchError(f"{FUNC_REGION}: in-memory verification failed after patching")
-    return True, f"{FUNC_REGION}: patched free-tier branch @ file {bo:#x} ({pbytes.hex(' ')})"
+    analyzer = analyze_region_a64 if arch == "arm64" else analyze_region_x64
+    errors = []
+    for cand in FUNC_CANDIDATES:
+        if cand not in funcs:
+            continue
+        fn = funcs[cand]
+        fn_s = fn["fn_start"]
+        fn_e = min(len(data), fn["fn_end"])
+        hit = analyzer(data, fn_s, fn_e)
+        if hit is None:
+            errors.append(f"{cand}: present but free-tier branch pattern could not be matched safely")
+            continue
+        bo, st, pbytes = hit
+        if st == "patched":
+            return False, f"{cand}: already patched (@ file {bo:#x})"
+        data[bo:bo + len(pbytes)] = pbytes
+        verify = analyzer(data, fn_s, fn_e)
+        if verify is None or verify[0] != bo or verify[1] != "patched":
+            raise PatchError(f"{cand}: in-memory verification failed after patching")
+        return True, f"{cand}: patched free-tier branch @ file {bo:#x} ({pbytes.hex(' ')})"
+    raise PatchError(errors[0])
 
 
 def assert_not_official_antigravity(path):
@@ -551,10 +572,11 @@ def main():
     print(f"[i] {src_real}\n[i] format={container['format']} arch={arch} "
           f"go_text_va={go_tva:#x} go_text_off={go_toff:#x} ({go_src}) symbols={total_syms}")
 
-    if FUNC_REGION in funcs:
-        print(f"[i] {FUNC_REGION} -> va={funcs[FUNC_REGION]['fn_va']:#x} off={funcs[FUNC_REGION]['fn_start']:#x}")
-    else:
-        print(f"[i] {FUNC_REGION} -> MISSING")
+    for cand in FUNC_CANDIDATES:
+        if cand in funcs:
+            print(f"[i] {cand} -> va={funcs[cand]['fn_va']:#x} off={funcs[cand]['fn_start']:#x}")
+        else:
+            print(f"[i] {cand} -> MISSING")
 
     if args.locate:
         return

@@ -40,6 +40,10 @@ from datetime import datetime, timezone
 
 TOOL_VERSION = "1.0.0"
 FUNC_REGION = "authclient.ValidateAndOnboardAccount"
+# agy CLI >= 1.5.24 把 ineligibleTiers 的 "free-tier" 扫描从
+# ValidateAndOnboardAccount 抽成了独立函数；两个都登记，新旧版本各自命中其一。
+FUNC_FALLBACK = "authclient.checkFreeTierEligibility"
+FUNC_CANDIDATES = (FUNC_REGION, FUNC_FALLBACK)
 PCLNTAB_MAGICS = (0xFFFFFFF1, 0xFFFFFFF0)  # Go 1.20+ / Go 1.18+
 FREE_TIE = b"free-tie"
 HUB_DIR_NAME = ".antigravity-hub-server"
@@ -194,6 +198,8 @@ def build_functions(data, container):
             go_tva, go_toff, source = resolve_elf_go_text_base(data, container, base, text_start)
             found = {}
             for k in range(nfunc):
+                if len(found) == len(FUNC_CANDIDATES):
+                    break
                 entry_off, func_off = struct.unpack_from("<II", data, functab + k * 8)
                 frec = functab + func_off
                 if frec + 8 > len(data):
@@ -202,18 +208,25 @@ def build_functions(data, container):
                 if name_off < 0 or fnname + name_off >= len(data):
                     continue
                 name = read_cstr(data, fnname + name_off, 512)
-                if name == FUNC_REGION or name.endswith("/" + FUNC_REGION) or name.endswith("." + FUNC_REGION):
-                    next_entry_off = struct.unpack_from("<I", data, functab + (k + 1) * 8)[0]
-                    found[FUNC_REGION] = {
-                        "name": name,
-                        "entry_off": entry_off,
-                        "next_entry_off": next_entry_off,
-                        "size": max(0, next_entry_off - entry_off),
-                        "fn_start": go_toff + entry_off,
-                        "fn_end": go_toff + next_entry_off,
-                        "fn_va": go_tva + entry_off,
-                    }
-                    break
+                key = None
+                for cand in FUNC_CANDIDATES:
+                    if cand in found:
+                        continue
+                    if name == cand or name.endswith("/" + cand) or name.endswith("." + cand):
+                        key = cand
+                        break
+                if key is None:
+                    continue
+                next_entry_off = struct.unpack_from("<I", data, functab + (k + 1) * 8)[0]
+                found[key] = {
+                    "name": name,
+                    "entry_off": entry_off,
+                    "next_entry_off": next_entry_off,
+                    "size": max(0, next_entry_off - entry_off),
+                    "fn_start": go_toff + entry_off,
+                    "fn_end": go_toff + next_entry_off,
+                    "fn_va": go_tva + entry_off,
+                }
 
             return found, go_tva, go_toff, source, nfunc
 
@@ -449,8 +462,7 @@ def analyze(data):
             "error": str(exc),
         }
 
-    fn = funcs.get(FUNC_REGION)
-    if not fn:
+    if not any(c in funcs for c in FUNC_CANDIDATES):
         return {
             "ok": False,
             "status": "symbol_missing",
@@ -460,35 +472,45 @@ def analyze(data):
             "error": f"{FUNC_REGION} 不在符号表中（可能已被重构或裁剪）",
         }
 
-    fn_s = max(container["text_off"], fn["fn_start"])
-    fn_e = min(len(data), fn["fn_end"])
-    if fn_e <= fn_s + 24:
-        return {
-            "ok": False,
-            "status": "function_too_small",
+    last_failure = None
+    for cand in FUNC_CANDIDATES:
+        fn = funcs.get(cand)
+        if not fn:
+            continue
+
+        fn_s = max(container["text_off"], fn["fn_start"])
+        fn_e = min(len(data), fn["fn_end"])
+        if fn_e <= fn_s + 24:
+            last_failure = {
+                "ok": False,
+                "status": "function_too_small",
+                "format": "ELF64",
+                "arch": container["arch"],
+                "sha256": sha,
+                "fn_name": fn["name"],
+                "error": "函数体过短，无法安全匹配",
+            }
+            continue
+
+        region = analyze_region_a64(data, fn_s, fn_e) if container["arch"] == "arm64" else analyze_region_x64(data, fn_s, fn_e)
+        result = {
             "format": "ELF64",
             "arch": container["arch"],
             "sha256": sha,
             "fn_name": fn["name"],
-            "error": "函数体过短，无法安全匹配",
+            "fn_start": fn["fn_start"],
+            "fn_end": fn["fn_end"],
+            "fn_va": fn["fn_va"],
+            "go_text_source": source,
+            "total_symbols": nfunc,
+            **region,
         }
+        if result.get("ok"):
+            result["status"] = region["status"]
+            return result
+        last_failure = result
 
-    region = analyze_region_a64(data, fn_s, fn_e) if container["arch"] == "arm64" else analyze_region_x64(data, fn_s, fn_e)
-    result = {
-        "format": "ELF64",
-        "arch": container["arch"],
-        "sha256": sha,
-        "fn_name": fn["name"],
-        "fn_start": fn["fn_start"],
-        "fn_end": fn["fn_end"],
-        "fn_va": fn["fn_va"],
-        "go_text_source": source,
-        "total_symbols": nfunc,
-        **region,
-    }
-    if result.get("ok"):
-        result["status"] = region["status"]
-    return result
+    return last_failure
 
 
 def apply_patch(data):

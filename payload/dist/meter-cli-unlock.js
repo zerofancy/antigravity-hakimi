@@ -12,7 +12,7 @@ const {
 const { sha256Buffer } = require('./binary-utils');
 const {
   parseMachOTextSection,
-  findGoFunction,
+  findGoFunctions,
   analyzeRegionUnlock,
 } = require('./meter-region-unlock');
 const {
@@ -23,6 +23,16 @@ const {
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const FUNC_REGION = 'authclient.ValidateAndOnboardAccount';
+// agy CLI >= 1.5.24 moved the ineligibleTiers "free-tier" scan out of
+// ValidateAndOnboardAccount into its own helper; keep both so old and new
+// builds resolve to whichever one actually owns the branch.
+const FUNC_REGION_CANDIDATES = [FUNC_REGION, 'authclient.checkFreeTierEligibility'];
+
+function hookNameOf(fnName) {
+  const s = String(fnName || FUNC_REGION);
+  const short = s.split('.').pop();
+  return short || FUNC_REGION;
+}
 
 function isSupportedCliExecutable(filePath) {
   let fd = null;
@@ -147,7 +157,7 @@ function inspectCliBinaryLayout(buf) {
     } catch (e) {
       return { ok: false, format: 'ELF', reason: e.message };
     }
-    const goInfo = findElfGoFunctions(buf, elf, [FUNC_REGION]);
+    const goInfo = findElfGoFunctions(buf, elf, FUNC_REGION_CANDIDATES);
     if (!goInfo.foundPcln) {
       return {
         ok: false,
@@ -176,8 +186,8 @@ function inspectCliBinaryLayout(buf) {
     } catch (e) {
       return { ok: false, format: 'Mach-O', reason: e.message };
     }
-    const fn = findGoFunction(buf, macho.textOff, FUNC_REGION);
-    if (!fn.foundPcln) {
+    const multi = findGoFunctions(buf, macho.textOff, FUNC_REGION_CANDIDATES);
+    if (!multi.foundPcln) {
       return {
         ok: false,
         format: 'Mach-O',
@@ -185,8 +195,6 @@ function inspectCliBinaryLayout(buf) {
         reason: '未在 Mach-O 二进制中检测到 Go .gopclntab 符号表',
       };
     }
-    const funcs = Object.create(null);
-    if (fn.name) funcs[FUNC_REGION] = fn;
     return {
       ok: true,
       container: {
@@ -194,8 +202,8 @@ function inspectCliBinaryLayout(buf) {
         arch: macho.arch,
         goTextSource: null,
       },
-      funcs,
-      totalSymbols: fn.nfunc || 0,
+      funcs: multi.funcs,
+      totalSymbols: multi.nfunc || 0,
     };
   }
 
@@ -264,7 +272,7 @@ function analyzeAgyCli(binaryPathOrOpts = null, maybeOpts = {}) {
   const { container, funcs, totalSymbols } = layout;
 
   let regionUnlock = null;
-  if (funcs[FUNC_REGION]) {
+  if (FUNC_REGION_CANDIDATES.some((s) => funcs[s])) {
     try {
       regionUnlock = container.format === 'ELF64'
         ? analyzeElfRegionUnlock(buf)
@@ -451,7 +459,7 @@ function applyAgyCliUnlock(options = {}) {
       if (!verified.ok || verified.status !== 'patched' || verified.branchOffset !== branchOffset) {
         return { ok: false, code: 'REGION_VERIFY_FAILED', error: 'CLI 地区补丁内存校验失败，停止处理' };
       }
-      patchedHooks.push('ValidateAndOnboardAccount');
+      patchedHooks.push(hookNameOf(pre.regionUnlock.fnName));
     } else {
       const { branchOffset, patchedWord, currentWord } = pre.regionUnlock;
       if (
@@ -468,7 +476,7 @@ function applyAgyCliUnlock(options = {}) {
       if (!verified.ok || verified.status !== 'patched' || verified.branchOffset !== branchOffset) {
         return { ok: false, code: 'REGION_VERIFY_FAILED', error: 'CLI 地区补丁内存校验失败，停止处理' };
       }
-      patchedHooks.push('ValidateAndOnboardAccount');
+      patchedHooks.push(hookNameOf(pre.regionUnlock.fnName));
     }
   }
 

@@ -19,6 +19,11 @@ const {
 } = require('./binary-utils');
 
 const TARGET_REGION_FUNC = 'authclient.ValidateAndOnboardAccount';
+// agy CLI >= 1.5.24 moved the ineligibleTiers "free-tier" scan out of
+// ValidateAndOnboardAccount into its own helper; keep both so old and new
+// builds resolve to whichever one actually owns the branch.
+const TARGET_REGION_FALLBACK = 'authclient.checkFreeTierEligibility';
+const TARGET_REGION_FUNCS = [TARGET_REGION_FUNC, TARGET_REGION_FALLBACK];
 const FREE_TIE_BYTES = Buffer.from('667265652d746965', 'hex'); // "free-tie" LE
 
 // ============================================================================
@@ -316,7 +321,7 @@ function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
     return { ok: false, status: 'pattern_missing', code: 'PATTERN_NOT_FOUND', fnName, hasFreeTieConst, allowedTiersCount: allowed.length, error: '未找到 x86-64 free-tier 地区限制分支' };
   }
   if (ineligible.length > 1) {
-    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ValidateAndOnboardAccount 中命中 ${ineligible.length} 处 x86-64 候选分支` };
+    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ${String(fnName || 'ValidateAndOnboardAccount').split('.').pop()} 中命中 ${ineligible.length} 处 x86-64 候选分支` };
   }
   if (allowed.some((c) => c.state !== 'unpatched')) {
     return { ok: false, status: 'corrupted_allowed_tiers', code: 'ALLOWED_TIERS_MODIFIED', fnName, error: '检测到 allowedTiers 循环被意外修改' };
@@ -350,24 +355,35 @@ function analyzeElfRegionUnlock(filePathOrBuf) {
   } catch (e) {
     return { ok: false, status: 'unsupported', code: 'INVALID_ELF', sha256, error: e.message };
   }
-  const goInfo = findElfGoFunctions(buf, elf, [TARGET_REGION_FUNC]);
+  const goInfo = findElfGoFunctions(buf, elf, TARGET_REGION_FUNCS);
   if (!goInfo.foundPcln) {
     return { ok: false, status: 'pclntab_missing', code: 'PCLNTAB_NOT_FOUND', sha256, error: '找不到 Go .gopclntab 符号表' };
   }
-  const fn = goInfo.funcs[TARGET_REGION_FUNC];
-  if (!fn) {
+  if (TARGET_REGION_FUNCS.every((s) => !goInfo.funcs[s])) {
     return { ok: false, status: 'symbol_missing', code: 'SYMBOL_NOT_FOUND', sha256, error: `找不到 ${TARGET_REGION_FUNC}` };
   }
-  const fnStart = Math.max(elf.textOff, fn.fnStart);
-  const fnEnd = Math.min(buf.length, fn.fnEnd);
-  if (fnEnd <= fnStart + 24) {
-    return { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, sha256, error: '函数体过短' };
+
+  let lastFailure = null;
+  for (const suffix of TARGET_REGION_FUNCS) {
+    const fn = goInfo.funcs[suffix];
+    if (!fn) continue;
+    const fnStart = Math.max(elf.textOff, fn.fnStart);
+    const fnEnd = Math.min(buf.length, fn.fnEnd);
+    if (fnEnd <= fnStart + 24) {
+      lastFailure = { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, sha256, error: '函数体过短' };
+      continue;
+    }
+    const res =
+      elf.arch === 'arm64'
+        ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
+        : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
+    if (!res.ok) {
+      lastFailure = { ...res, format: 'ELF64', goTextSource: goInfo.goTextSource, sha256 };
+      continue;
+    }
+    return { ...res, format: 'ELF64', goTextSource: goInfo.goTextSource, sha256 };
   }
-  const res =
-    elf.arch === 'arm64'
-      ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
-      : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
-  return { ...res, format: 'ELF64', goTextSource: goInfo.goTextSource, sha256 };
+  return lastFailure;
 }
 
 function patchElfBuffer(inputBuf) {

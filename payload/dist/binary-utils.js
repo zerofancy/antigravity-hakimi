@@ -226,7 +226,7 @@ function analyzeArm64RegionInRange(buf, fnStart, fnEnd, fnName) {
       fnName,
       fnStart,
       fnEnd,
-      error: `在 ValidateAndOnboardAccount 中命中 ${ineligible.length} 处候选分支，为安全起见停止处理`,
+      error: `在 ${String(fnName || 'ValidateAndOnboardAccount').split('.').pop()} 中命中 ${ineligible.length} 处候选分支，为安全起见停止处理`,
     };
   }
 

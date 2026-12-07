@@ -15,6 +15,11 @@ const LC_SEGMENT_64 = 0x19;
 const LC_UUID = 0x1b;
 
 const TARGET_FUNC_SUFFIX = 'authclient.ValidateAndOnboardAccount';
+// agy CLI >= 1.5.24 moved the ineligibleTiers "free-tier" scan out of
+// ValidateAndOnboardAccount into its own helper; keep both so old and new
+// builds resolve to whichever one actually owns the branch.
+const TARGET_FUNC_FALLBACK = 'authclient.checkFreeTierEligibility';
+const TARGET_FUNC_CANDIDATES = [TARGET_FUNC_SUFFIX, TARGET_FUNC_FALLBACK];
 
 /**
  * Parse Mach-O 64-bit ARM64 __TEXT,__text section and LC_UUID.
@@ -87,9 +92,9 @@ function parseMachOTextSection(buf) {
  * @param {string} targetSuffix
  */
 function findGoFunction(buf, textOff, targetSuffix = TARGET_FUNC_SUFFIX) {
-  const res = scanGopclntabBySuffix(buf, [targetSuffix], { minLC: 0x04, textOff });
-  if (!res.foundPcln) return { foundPcln: false, name: null };
-  const hit = res.funcs[targetSuffix];
+  const multi = findGoFunctions(buf, textOff, [targetSuffix]);
+  if (!multi.foundPcln) return { foundPcln: false, name: null };
+  const hit = multi.funcs[targetSuffix];
   if (!hit) return { foundPcln: true, name: null };
   return {
     foundPcln: true,
@@ -98,8 +103,25 @@ function findGoFunction(buf, textOff, targetSuffix = TARGET_FUNC_SUFFIX) {
     nextEntryOff: hit.nextEntryOff,
     fnStart: hit.fnStart,
     fnEnd: hit.fnEnd,
-    nfunc: res.nfunc,
+    nfunc: multi.nfunc,
   };
+}
+
+/**
+ * Locate several Go functions in a single .gopclntab pass.
+ * @param {Buffer} buf
+ * @param {number} textOff
+ * @param {string[]} targetSuffixes
+ */
+function findGoFunctions(buf, textOff, targetSuffixes = TARGET_FUNC_CANDIDATES) {
+  const list = Array.isArray(targetSuffixes) ? targetSuffixes : [targetSuffixes];
+  const res = scanGopclntabBySuffix(buf, list, { minLC: 0x04, textOff });
+  if (!res.foundPcln) return { foundPcln: false, funcs: Object.create(null), nfunc: 0 };
+  const funcs = Object.create(null);
+  for (const suf of list) {
+    if (res.funcs[suf]) funcs[suf] = res.funcs[suf];
+  }
+  return { foundPcln: true, funcs, nfunc: res.nfunc };
 }
 
 /**
@@ -135,8 +157,8 @@ function analyzeRegionUnlock(filePathOrBuf) {
     return { ok: false, status: 'unsupported', code: 'INVALID_MACHO', sha256, error: e.message };
   }
 
-  const fn = findGoFunction(buf, macho.textOff, TARGET_FUNC_SUFFIX);
-  if (!fn.foundPcln) {
+  const lookup = findGoFunctions(buf, macho.textOff, TARGET_FUNC_CANDIDATES);
+  if (!lookup.foundPcln) {
     return {
       ok: false,
       status: 'pclntab_missing',
@@ -145,7 +167,7 @@ function analyzeRegionUnlock(filePathOrBuf) {
       error: '找不到 Go .gopclntab 符号表，二进制格式可能已变更',
     };
   }
-  if (!fn.name) {
+  if (Object.keys(lookup.funcs).length === 0) {
     return {
       ok: false,
       status: 'symbol_missing',
@@ -155,41 +177,51 @@ function analyzeRegionUnlock(filePathOrBuf) {
     };
   }
 
-  const fnStart = Math.max(macho.textOff, fn.fnStart);
-  const fnEnd = Math.min(buf.length, fn.fnEnd);
-  if (fnEnd <= fnStart + 24) {
+  let lastFailure = null;
+  for (const suffix of TARGET_FUNC_CANDIDATES) {
+    const fn = lookup.funcs[suffix];
+    if (!fn) continue;
+
+    const fnStart = Math.max(macho.textOff, fn.fnStart);
+    const fnEnd = Math.min(buf.length, fn.fnEnd);
+    if (fnEnd <= fnStart + 24) {
+      lastFailure = {
+        ok: false,
+        status: 'pattern_missing',
+        code: 'FUNCTION_TOO_SMALL',
+        fnName: fn.name,
+        sha256,
+        error: `${fn.name} 函数体过短，无法安全匹配`,
+      };
+      continue;
+    }
+
+    const analyzed = analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name);
+    if (!analyzed.ok) {
+      lastFailure = { ...analyzed, sha256 };
+      continue;
+    }
+
     return {
-      ok: false,
-      status: 'pattern_missing',
-      code: 'FUNCTION_TOO_SMALL',
-      fnName: fn.name,
+      ok: true,
+      status: analyzed.status,
+      fnName: analyzed.fnName,
+      fnStart: analyzed.fnStart,
+      fnEnd: analyzed.fnEnd,
+      cmpOffset: analyzed.cmpOffset,
+      branchOffset: analyzed.branchOffset,
+      relOffsetInFn: analyzed.relOffsetInFn,
+      targetOffset: analyzed.targetOffset,
+      currentWord: analyzed.currentWord,
+      patchedWord: analyzed.patchedWord,
+      allowedTiersCount: analyzed.allowedTiersCount,
+      hasFreeTieConst: analyzed.hasFreeTieConst,
+      uuid: macho.uuid,
       sha256,
-      error: `${fn.name} 函数体过短，无法安全匹配`,
     };
   }
 
-  const analyzed = analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name);
-  if (!analyzed.ok) {
-    return { ...analyzed, sha256 };
-  }
-
-  return {
-    ok: true,
-    status: analyzed.status,
-    fnName: analyzed.fnName,
-    fnStart: analyzed.fnStart,
-    fnEnd: analyzed.fnEnd,
-    cmpOffset: analyzed.cmpOffset,
-    branchOffset: analyzed.branchOffset,
-    relOffsetInFn: analyzed.relOffsetInFn,
-    targetOffset: analyzed.targetOffset,
-    currentWord: analyzed.currentWord,
-    patchedWord: analyzed.patchedWord,
-    allowedTiersCount: analyzed.allowedTiersCount,
-    hasFreeTieConst: analyzed.hasFreeTieConst,
-    uuid: macho.uuid,
-    sha256,
-  };
+  return lastFailure;
 }
 
 /**
@@ -291,6 +323,8 @@ if (require.main === module) {
 module.exports = {
   parseMachOTextSection,
   findGoFunction,
+  findGoFunctions,
+  TARGET_FUNC_CANDIDATES,
   analyzeRegionUnlock,
   applyRegionUnlock,
 };
